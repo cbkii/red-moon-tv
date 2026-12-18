@@ -2,7 +2,7 @@
 
 A remote-controlled Android TV app for scheduled backlight levels, warmer colours and low-light viewing. This fork targets the Toshiba 50C350KP / HiSmartTV A4 running Android TV 9. The software filters use Android overlay permission. Hardware controls require compatible vendor bindings and separate checks.
 
-[Download builds](https://github.com/cbkii/red-moon-tv/releases) · [A4 setup](docs/A4-VALIDATION.md) · [Automation](docs/TVQUICKACTIONS.md) · [Recovery](#recovery)
+[Download v110 prerelease](https://github.com/cbkii/red-moon-tv/releases/tag/v110) · [A4 setup](docs/A4-VALIDATION.md) · [Automation](docs/TVQUICKACTIONS.md) · [Recovery](#recovery)
 
 ![Home with separate backlight and warmth switches, colour, screen dim and Darkroom](docs/screenshots/home.png)
 
@@ -50,6 +50,10 @@ The worker checks the firmware and installed TV libraries. It accepts only the m
 
 **Keep the input and picture mode fixed during a session.** A mode switch, power failure or stuck vendor call can prevent immediate restoration. Do not use this feature with a custom calibration. The app cannot guarantee panel-wide colour transformation on this firmware.
 
+### Playback and interruptions
+
+On the A4, v110 ran with native blue gain −3, no filter window and live hardware video layers in Stremio and Kodi. On a paused Stremio frame, changing gain to −5 left the Android capture byte-identical. During testing Android also killed the app twice under memory pressure. Normal settings recovered, but an interruption can still leave a visible gap. See [signed device results](docs/A4-GAIN-AND-FILTERS.md#signed-v110-results).
+
 ### Video and blacks
 
 An Android tint can add red to black. Hardware-decoded surfaces can take a different path from controls and subtitles. Native gain avoids adding an overlay colour but its visible effect on video, black levels and HDR needs optical confirmation. A screenshot cannot establish what the physical panel emitted. No fixed masks, secondary colour overlays, forced GPU composition or player patches are used.
@@ -75,7 +79,7 @@ python3 -m unittest discover -s scripts/ci -p 'test_*.py'
 - [Startup and continuity](docs/A4-STARTUP-CONTINUITY.md)
 - [Build, signing and release gates](docs/RELEASES.md)
 
-The TV app stores schedules, filter options and recovery information locally. Diagnostic reports include device and build details. Review them before sharing. Screenshots in this README are from the TV interface.
+The TV app stores schedules, filter options and recovery information locally. Diagnostic reports include device and build details. Review them before sharing. Screenshots show the signed v110 app on the A4.
 
 ## Credits and licence
 
