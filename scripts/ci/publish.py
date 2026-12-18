@@ -109,6 +109,11 @@ def publish(directory, repo, expected_sha, state, tag):
     notes += 'Physical A4 native-control, repeated-write and playback acceptance must be recorded separately from CI.\n'
     if state == 'prerelease':
         notes += ('\n## v' + info['version_name'] + ' prerelease\n\n'
+            '- Remote-first Home, Schedule and Advanced pages with independent On/Off controls.\n'
+            '- Adjustable 1000–6500 K warmth, screen dim, Darkroom and Pause filters.\n'
+            '- Optional session-only A4 blue gain with a recovery record and disconnect watchdog. '
+            'Use a neutral supported preset and keep the input and picture mode fixed. '
+            'Optical video coverage and instant recovery after a power cut remain unverified.\n'
             '- Native A4 backlight control, Day/Dusk/Dim caps and independently scheduled warmth.\n'
             '- Direct Boot, standby/process recovery, bounded effect checks and optional root transport.\n'
             '- Paired tvQuickActions shortcuts, temporary targets, snooze and conditional status.\n'
@@ -120,7 +125,7 @@ def publish(directory, repo, expected_sha, state, tag):
             '**Install:** package `com.cbkii.redmoontv`, versionCode ' + str(info['version_code']) +
             '. TESTING/debug are separate packages; pause other variants before qualification. '
             'Grant overlay permission for warmth and select root explicitly only if needed.\n\n'
-            '**Recovery:** Pause/Warmth Off, conditional Restore or native TV Picture Settings. '
+            '**Recovery:** Pause filters, end native warmth and check original blue gain. For backlight use conditional Restore or native TV Picture Settings. '
             'Android downgrade restrictions apply; use a forward-version repair for an installed update.\n')
     if matches:
         release = matches[0]

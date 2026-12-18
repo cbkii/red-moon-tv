@@ -1,6 +1,6 @@
 # Physical A4 acceptance
 
-This is the Toshiba 50C350KP / internal 50C351P, xiaoyushan A4, Android TV 9/API 28, armeabi-v7a. The native menu's PWM path is established; control from this APK is **not yet verified**. Use an unchanged signed artifact and record its source SHA, package, APK SHA-256, signer, firmware fingerprint and build ID before testing.
+This is the Toshiba 50C350KP / internal 50C351P, xiaoyushan A4, Android TV 9/API 28, armeabi-v7a. For current controls, observed backlight behaviour and native gain recovery see [A4 native warmth and TV controls](A4-GAIN-AND-FILTERS.md). The earlier Warmth and Dim pages now share Home and Schedule. Advanced includes diagnostics. Use an unchanged signed artifact and record its source SHA, package, APK SHA-256, signer, firmware fingerprint and build ID before testing.
 
 For intermittent flicker, use the [passive trace and A4 panel procedure](A4-WARMTH-2026-12-18.md). Before testing standby, confirm a working independent wake path. Deep standby on this set cuts ADB and SSH. A non-wakeup alarm cannot wake it.
 

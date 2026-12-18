@@ -1,149 +1,84 @@
-# Red Moon TV — A4 backlight-first fork
+# Red Moon TV
 
-Native backlight control for the Toshiba/Hisense HiSmartTV A4, with a D-pad interface, strict Day/Dusk/Dim schedules and independently scheduled warmth. Both schedules start disabled; native control and repeated-write fades require physical qualification.
+A remote-controlled Android TV app for scheduled backlight levels, warmer colours and low-light viewing. This fork targets the Toshiba 50C350KP / HiSmartTV A4 running Android TV 9. The software filters use Android overlay permission. Hardware controls require compatible vendor bindings and separate checks.
 
-- [A4 operation, diagnostics and acceptance](docs/A4-VALIDATION.md)
-- [18 December A4 process loss, playback and timed panel trial](docs/A4-WARMTH-2026-12-18.md)
-- [31 October device results and corrective work](docs/A4-DEVICE-RESULTS-2026-10-31.md)
-- [TESTING, signing and release workflows](docs/RELEASES.md)
-- [Investigated implementation plan](docs/A4-BACKLIGHT-PLAN.md)
+[Download builds](https://github.com/cbkii/red-moon-tv/releases) · [A4 setup](docs/A4-VALIDATION.md) · [Automation](docs/TVQUICKACTIONS.md) · [Recovery](#recovery)
 
-The A4 backend uses the installed vendor bindings in a private APK process. Diagnostics also offers an experimental persistent root fallback with fixed private pipe commands and bounded native operations. Neither path uses UI navigation, staged executables or redistributed vendor binaries. An atomic recovery journal and live controller lease protect writes. Interrupted sessions require explicit Read/Restore/Keep; source/HDR identity still needs physical qualification. See [root/performance qualification and the read-only collector](docs/A4-ROOT-AND-PERFORMANCE.md).
+![Home with separate backlight and warmth switches, colour, screen dim and Darkroom](docs/screenshots/home.png)
 
-This fork uses a separate application ID and preserves the upstream colour-filter engine. Vendor control has not been physically qualified by CI. The original upstream README follows.
+## Start with the remote
 
----
+Use the D-pad to move, **OK** to select and **Back** to cancel an edit or return Home. Left from the first column reaches the navigation rail. The bright peach control has focus.
 
-## Not Actively Maintained
+1. Install the signed APK for **com.cbkii.redmoontv**. For upgrades, keep the existing app and its data. Debug and TESTING packages have independent settings and permissions.
+2. For software warmth, select **Warmth** on Home. Grant “Display over other apps” if prompted. Return and switch warmth on. Set the colour and strength to taste.
+3. For hardware backlight, follow the connection and restored probe prompts. Confirm the test only after seeing the change and return on the TV. Repeated-write fades have their own qualification. Leave backlight scheduling off if the panel cannot be qualified.
+4. Set **Schedule** times and levels. Select **Save schedule** after editing the phase cards. Warmth options below the cards take effect separately.
 
-Red Moon is no longer maintained, but Pull Requests are still accepted. I'm also willing to deputize PR authors as co-maintainers. [**Read More**](https://github.com/LibreShift/red-moon/issues/281)
+### Choose the effect
 
----
+| Home control | What changes |
+| --- | --- |
+| Backlight | Runs or pauses the native schedule. Pause keeps the current hardware level. A phase shortcut holds that backlight until the next boundary. |
+| Warmth | Runs or stops the warmth schedule. The percentage controls strength. Existing fades can take several minutes. |
+| Colour | Sets an approximate 1000–6500 K scale. Lower values reduce the blue contribution of the source image. At 6500 K the warmth tint is transparent. |
+| Screen dim | Adds neutral software dimming independently of colour and hardware backlight. Zero removes the dimming. The maximum setting by itself retains about 30% of source contrast. |
+| Darkroom | One press overrides the tint with deep red and suppresses green and blue. Press again to reveal the scheduled tint. Screen dim remains independent. |
+| Pause filters | Suspends the software effects for the current process and ends native warmth. Resume restores software effects. The backlight schedule is unaffected. |
 
-<img alt="Red Moon Icon" align="right" height="256" src="https://lut.im/3IqLwsAZWH/piFLRMOgNLWmiqB8.png">
+The app combines software effects in one non-touchable, non-focusable window. Combined opacity is capped at 204/255, leaving at least 20% of the underlying pixel contribution wherever Android blends the window. Actual visibility depends on the TV backlight and content. Colour values are control targets, not measured panel temperatures. No camera, location, frame analysis or decoding changes are required.
 
-# Red Moon<br/>[![Translation status](https://hosted.weblate.org/widgets/red-moon/-/svg-badge.svg)](https://hosted.weblate.org/engage/red-moon/?utm_source=widget) [![License](https://img.shields.io/badge/license-GPL--3.0%2B-bd0000.svg)](COPYING "License: GPL-3.0-or-later") [![Commits (since latest release)](https://img.shields.io/github/commits-since/LibreShift/red-moon/latest.svg "Commits since latest release")](https://github.com/LibreShift/red-moon/releases/latest)
+## Schedule
 
-Blue light may suppress the production of melatonin, the sleep hormone. Red Moon
-filters out blue light and dims your screen below the normal minimum, so you can
-use your phone comfortably at night.
+![Day, Dusk and Dim settings on the A4](docs/screenshots/schedule.png)
 
-* Schedule Red Moon to run from sunset to sunrise, or at custom times.
-* Use the default color profiles, or set custom color, intensity, and dim levels.
-* Automatically pause in apps secured against overlays, or those you choose.
-* Quickly start, stop, and switch profiles via notification, tile (Android 7.0+), or widget.
+The three columns set Day, Dusk and Dim. Edit backlight, start time, linked warmth and incoming backlight fade together. Left and Right adjust numbers, holding a direction accelerates and OK accepts. Back protects unsaved phase edits. Hardware ranges and transition policy remain enforced.
 
-[<img src="https://f-droid.org/badge/get-it-on.png"
-      alt="Get it on F-Droid"
-      height="80">](https://f-droid.org/repository/browse/?fdid=com.jmstudios.redmoon)
-[<img src="art/direct-apk-download.png"
-      alt="Direct download"
-      height="80">](https://github.com/raatmarien/red-moon/releases)
+For independent warmth, turn off **Use brightness phase times** and choose a start, end and strength. A window such as 19:00–06:00 crosses midnight. Start is inclusive and end is exclusive. The warmth fade is separate from hardware fades. Settings survive process restarts. The Direct Boot receivers resume enabled schedules and independent screen effects after boot, subject to Android permissions and TV startup behaviour.
 
-## Do your part — participate in the community
+## Advanced
 
-**Communities keep software projects alive.** Without them, projects usually fade
-into obscurity when the primary developer loses interest or becomes busy in
-other parts of their life. That's where you come in! You can:
+![Advanced controls and native warmth session on the A4](docs/screenshots/advanced.png)
 
-- Read through the [issues] and give a <g-emoji alias="+1" class="emoji" fallback-src="https://assets-cdn.github.com/images/icons/emoji/unicode/1f44d.png" ios-version="6.0">👍</g-emoji> to the ones you care about most.
-- Open [new issues] with feedback, feature requests, or bug reports.
-- Help translate using [Weblate]. 
-- Come chat at [![Matrix](art/badge_matrix.svg)](https://matrix.to/#/#redmoon:matrix.org),
-    [![IRC](art/badge_irc.svg)](https://kiwiirc.com/client/irc.freenode.net/#redmoon),
-    or [![Gitter](https://img.shields.io/gitter/room/LibreShift/red-moon.svg)](https://gitter.im/LibreShift/red-moon)
+Advanced groups the connection, automation, fade policy, diagnostic report and restoration controls. Pairing for [tvQuickActions](docs/TVQUICKACTIONS.md) is optional. Keep pairing tokens private.
 
-<a href="https://hosted.weblate.org/engage/red-moon/?utm_source=widget">
-<img src="https://hosted.weblate.org/widgets/red-moon/-/horizontal-auto.svg" alt="Translation status" />
-</a>
+### Native warmth on the A4
 
+**Experimental and opt-in.** With root selected, an active warmth overlay and Darkroom off, choose **Try native warmth for this session**. This removes the scheduled tint and reduces only consumer blue gain. Red, green and offsets stay unchanged. With screen dim at zero, no software filter is needed during the session.
 
+The worker checks the firmware and installed TV libraries. It accepts only the measured neutral TV picture presets and checks ownership before every change. The app records undo information first. The worker requests restoration on disconnect, heartbeat loss or normal exit. The app checks interrupted writes against that record. Ending warmth, leaving the session, pausing filters, entering Darkroom or standby ends the native session. It never auto-enables after a restart.
 
-## Screenshots
+**Keep the input and picture mode fixed during a session.** A mode switch, power failure or stuck vendor call can prevent immediate restoration. Do not use this feature with a custom calibration. The app cannot guarantee panel-wide colour transformation on this firmware.
 
-Screenshots are slightly out of date.
+### Video and blacks
 
-<img src="https://github.com/LibreShift/red-moon/blob/master/app/src/main/play/en-US/listing/phoneScreenshots/1.png" width="189" height="336" /> <img src="https://github.com/LibreShift/red-moon/blob/master/app/src/main/play/en-US/listing/phoneScreenshots/2.png" width="189" height="336" /> 
-<img src="https://github.com/LibreShift/red-moon/blob/master/app/src/main/play/en-US/listing/phoneScreenshots/6.png" width="189" height="336" />
-<img src="https://github.com/LibreShift/red-moon/blob/master/app/src/main/play/en-US/listing/phoneScreenshots/7.png" width="189" height="336" />
+An Android tint can add red to black. Hardware-decoded surfaces can take a different path from controls and subtitles. Native gain avoids adding an overlay colour but its visible effect on video, black levels and HDR needs optical confirmation. A screenshot cannot establish what the physical panel emitted. No fixed masks, secondary colour overlays, forced GPU composition or player patches are used.
 
-## Privacy Policy
+## Recovery
 
-Red Moon collects data **only when it is necessary for functionality**. These features are all **disabled by default**. If you enable them, the data **never leaves your device**. Specifically:
+- Select **Pause filters** for immediate software relief. Set **Screen dim** to zero and turn off **Darkroom** and **Warmth** for a persistent stop.
+- For a gain warning, return to the original input and preset. Select **Advanced → Check and restore original blue gain**. Check the consumer two-point blue gain in TV Settings if needed. Supported sessions start at zero. Restore only a value known to be from the interrupted session. Never reset a picture preset or overwrite a new manual calibration.
+- For native backlight, pause scheduling, read the TV and use conditional **Restore saved level** only for the owned session. Keep transfers ownership and discards the saved original.
+- Avoid uninstalling or clearing data while recovery is pending. Android may refuse downgrades. A forward-version build of known-good source with the same signing certificate is the safe binary rollback path.
 
-- If you use the "Sunrise to Sunset" feature, Red Moon will store your location (lattitude & longitude, you can see them in the preference). Used in order to calculate sunrise and sunset times.
-- If you use the excluded apps feature, then while Red Moon is running, it will monitor what app is in the foreground and which screen of that app is open (currently it polls once per second). This is checked against the list of excluded apps to determine whether Red Moon should pause, and then is immediately discarded.
-    - If you choose to exclude an app, then it's stored to the list of excluded apps, until you remove it.
-    - In the debug version of the app, these are logged to the Android system log ("logcat"). These logs are not accessible to other apps on the device. On most versions of android, they're cleared after 1-7 days.
+## Development and evidence
 
-## Development [![Build Status](https://travis-ci.org/LibreShift/red-moon.svg?branch=master)](https://travis-ci.org/LibreShift/red-moon)
+Use JDK 11, Android SDK 32 and the checked-in Gradle wrapper. Minimum API is 26. Preserve LF line endings for the native compatibility inputs.
 
-### Building
-
-To build the app on GNU+Linux, clone the repository, then, from the root directory, run
-
-```
-./gradlew build
+```sh
+./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+python3 -m unittest discover -s scripts/ci -p 'test_*.py'
 ```
 
-To install the app on a connected device or running emulator, run
+- [A4 gain safety and device tests](docs/A4-GAIN-AND-FILTERS.md)
+- [Flicker, video composition and the v107 investigation](docs/A4-WARMTH-2026-12-18.md)
+- [Startup and continuity](docs/A4-STARTUP-CONTINUITY.md)
+- [Build, signing and release gates](docs/RELEASES.md)
 
-```
-./gradlew installDebug
-```
+The TV app stores schedules, filter options and recovery information locally. Diagnostic reports include device and build details. Review them before sharing. Screenshots in this README are from the TV interface.
 
-### Pull requests
+## Credits and licence
 
-- We're happy to answer questions if you reach out via an issue, the chat room(s), or email.
-- If your change makes the UI more complicated, we suggest checking if we're
-    interested before you implement it.
-- Please keep code and translations in separate PRs.
+Red Moon TV is derived from [Red Moon](https://github.com/LibreShift/red-moon) by [its contributors](https://github.com/raatmarien/red-moon/graphs/contributors) under [GPL-3.0-or-later](LICENSE.md). Red Moon derives from [Shades](https://github.com/cngu/shades) by [Chris Nguyen](https://github.com/cngu), used under the [MIT licence](https://github.com/cngu/shades/blob/e240edc1df3e6dd319cd475a739570ff8367d7f8/LICENSE).
 
-### Style
-
-**Prioritize legibility over dogmatism.** That said, consistency is nice, so
-here's a short list of what I've been doing. 
-
-- 100 characters per line; 80 if you can.
-- Indent 4 spaces, or 8 spaces if the previous line ends with `=`.
-- `CONSTANTS` and `ENUMS` use all caps, `variableNames` use camelCase.
-- Form suggests function: Group and align similar actions, and *don't* align dissimilar ones, even if you could.
-- Good comments explain *why* something is done; if you find yourself describing *what* the code does, consider:
-    - Refactoring into smaller functions with descriptive names
-    - Converting comments to logs. Code that requires comments probably also requires good logs to debug.
-- Always use curly braces with `if` (except short val/var one-liners: `val x = if (a) b else c`)
-
-### License
-
-[<img src="https://www.gnu.org/graphics/gplv3-127x51.png"
-      align="right"
-      alt="GNU GPLv3 Image">](http://www.gnu.org/licenses/gpl-3.0.en.html)
-
-*Red Moon* is licensed under the [GNU General Public License version 3] or (at your option) any later version by [the contributors]. It is a derivative of *[Shades]* by [Chris Nguyen], used under the [MIT License].
-
-All used artwork is released into the public domain. Some of the icons use clip art from [openclipart.org], which are all released in the public domain, namely:
-
-* https://openclipart.org/detail/121903/full-moon
-* https://openclipart.org/detail/219211/option-button-symbol-minimal-svg-markup
-* https://openclipart.org/detail/20806/wolf-head-howl-1
-* https://openclipart.org/detail/213998/nexus-5-flat
-* https://openclipart.org/detail/192689/press-button
-
----
-
-\* Google Play and the Google Play logo are trademarks of Google Inc.
-
-[issues]: https://github.com/raatmarien/red-moon/issues
-[new issues]: https://github.com/raatmarien/red-moon/issues/new
-[Weblate]: https://hosted.weblate.org/projects/red-moon/strings/
-[labels]: https://github.com/LibreShift/red-moon/labels
-[Shades]: https://github.com/cngu/shades
-[Chris Nguyen]: https://github.com/cngu
-[MIT License]: https://github.com/cngu/shades/blob/e240edc1df3e6dd319cd475a739570ff8367d7f8/LICENSE
-[GNU General Public License version 3]: https://www.gnu.org/licenses/gpl-3.0.html
-[the contributors]: https://github.com/raatmarien/red-moon/graphs/contributors
-[openclipart.org]: https://openclipart.org/
-
-Startup/continuity implementation and ADB experiments: [A4-STARTUP-CONTINUITY.md](docs/A4-STARTUP-CONTINUITY.md).
-
-Paired tvQuickActions shortcuts, broadcasts, recipes and ADB validation: [TVQUICKACTIONS.md](docs/TVQUICKACTIONS.md).
+Original public-domain artwork includes Openclipart’s [full moon](https://openclipart.org/detail/121903/full-moon), [option button](https://openclipart.org/detail/219211/option-button-symbol-minimal-svg-markup), [wolf](https://openclipart.org/detail/20806/wolf-head-howl-1), [phone](https://openclipart.org/detail/213998/nexus-5-flat) and [press button](https://openclipart.org/detail/192689/press-button).
