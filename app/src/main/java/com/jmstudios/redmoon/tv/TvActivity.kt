@@ -22,12 +22,14 @@ import java.time.ZoneId
 
 /** TV pages with stable focus keys, density-independent targets and no keyboard dependency. */
 class TvActivity : Activity() {
-    private enum class Page(val title: Int) { HOME(R.string.tv_page_home), SCHEDULE(R.string.tv_page_schedule), WARMTH(R.string.tv_page_warmth), DIAGNOSTICS(R.string.tv_page_diagnostics), SETTINGS(R.string.tv_page_settings) }
+    private enum class Page(val title: Int) { HOME(R.string.tv_page_home), SCHEDULE(R.string.tv_page_schedule), ADVANCED(R.string.tv_page_advanced) }
     private lateinit var prefs: TvPreferences
     private lateinit var rows: LinearLayout
     private lateinit var scroll: ScrollView
     private lateinit var statusView: TextView
-    private var nativeValue: TextView? = null
+    private var homeBacklight: Button? = null
+    private var homeWarmth: Button? = null
+    private var warmDraft: IntArray? = null
     private var warmthValue: TextView? = null
     private var firstControl: View? = null
     private var activeNav: View? = null
@@ -37,7 +39,7 @@ class TvActivity : Activity() {
     private var scheduleDraft: MutableList<PhaseSetting>? = null
     private val ink = Color.rgb(237, 242, 250)
     private val muted = Color.rgb(165, 182, 206)
-    private val accent = Color.rgb(110, 221, 204)
+    private val accent = Color.rgb(255, 179, 129)
     private val refresh = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) { refreshState() }
     }
@@ -45,6 +47,7 @@ class TvActivity : Activity() {
         super.onCreate(state)
         prefs = TvPreferences(this)
         page = Page.values().firstOrNull { it.name == state?.getString("page") } ?: Page.HOME
+        warmDraft = state?.getIntArray("warmDraft")?.takeIf { it.size == 3 }
         val draft = state?.getIntArray("draft")
         if (draft != null && draft.size == 9) scheduleDraft = Phase.values().mapIndexed { i, p ->
             PhaseSetting(p, draft[i * 3], draft[i * 3 + 1], draft[i * 3 + 2])
@@ -64,7 +67,7 @@ class TvActivity : Activity() {
     override fun onStop() { unregisterReceiver(refresh); super.onStop() }
     override fun onResume() {
         super.onResume()
-        if (::prefs.isInitialized) { TvContinuity.ensureRunning(this, "activity"); render() }
+        if (::prefs.isInitialized) { TvContinuity.ensureRunning(this, "activity"); ComfortService.sync(this); render() }
         intent.getStringExtra("automation-open-id")?.let { id ->
             val automation = AutomationState(this)
             if (automation.find(id)?.optString("command") == "open_controls")
@@ -74,10 +77,23 @@ class TvActivity : Activity() {
     }
     override fun onSaveInstanceState(out: Bundle) {
         out.putString("page", page.name)
+        warmDraft?.let { out.putIntArray("warmDraft", it) }
         scheduleDraft?.let { out.putIntArray("draft", it.flatMap { s -> listOf(s.level, s.startMinute, s.fadeSeconds) }.toIntArray()) }
         super.onSaveInstanceState(out)
     }
-    override fun onBackPressed() { if (page != Page.HOME) open(Page.HOME) else super.onBackPressed() }
+    override fun onBackPressed() {
+        if (page != Page.HOME) open(Page.HOME)
+        else if (dirty()) confirmDiscard { super.onBackPressed() }
+        else super.onBackPressed()
+    }
+    private fun dirty() = scheduleDraft != null || warmDraft != null
+    private fun confirmDiscard(action: () -> Unit) {
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle(R.string.tv_discard).setNegativeButton(R.string.tv_text_020, null)
+            .setPositiveButton(R.string.tv_discard_yes) { _, _ ->
+                scheduleDraft = null; warmDraft = null; action()
+            }.show()
+    }
     private fun phaseTitle(phase: Phase) = getString(when (phase) {
         Phase.DAY -> R.string.tv_phase_day; Phase.DUSK -> R.string.tv_phase_dusk; Phase.DIM -> R.string.tv_phase_dim
     })
@@ -86,7 +102,8 @@ class TvActivity : Activity() {
         prefs.nativeLevel, prefs.writeContextReady, prefs.probeComplete, prefs.nativeQualified,
         TvDisplayService.active && prefs.store.getBoolean("probe-active", false))
     private fun stateKey() = listOf(setup(), prefs.rootBackend, prefs.backlightEnabled, prefs.warmthEnabled,
-        prefs.probeComplete, prefs.nativeQualified, prefs.store.getBoolean("probe-active", false)).joinToString(":")
+        prefs.probeComplete, prefs.nativeQualified, prefs.store.getBoolean("probe-active", false),
+        GainOutput.selected, GainOutput.blocked, GainOutput.canStart(), prefs.linked).joinToString(":")
     private fun policy() = try { prefs.policy() } catch (_: IllegalArgumentException) { BrightnessPolicy.defaults() }
     private fun summary(): String = when (setup()) {
         TvSetupStep.PROBING -> prefs.status.substringBefore('\n')
@@ -103,59 +120,114 @@ class TvActivity : Activity() {
     private fun refreshState() {
         if (!::rows.isInitialized) return
         if (renderedState != stateKey()) { render(); return }
-        statusView.text = summary()
-        nativeValue?.text = prefs.nativeLevel?.let { "$it%" } ?: "—"
-        warmthValue?.text = prefs.warmthStatus
+        statusView.text = pageSummary()
+        updateTiles()
+        warmthValue?.text = outputStatus()
     }
-    private fun open(target: Page) { page = target; render(resetScroll = true) }
+    private fun pageSummary(): String {
+        if (GainOutput.blocked) return GainOutput.detail
+        if (TvLayers.paused) return getString(R.string.tv_pause_tip)
+        if (page == Page.HOME && !Settings.canDrawOverlays(this) && prefs.warmthEnabled) return getString(R.string.tv_permission_tip)
+        if (page == Page.SCHEDULE) return getString(if (dirty()) R.string.tv_message_033 else R.string.tv_edit_tip)
+        if (page == Page.ADVANCED) return getString(R.string.tv_advanced_tip)
+        if (setup() != TvSetupStep.READY) return summary()
+        val phase = policy().at(Instant.now(), ZoneId.systemDefault())
+        return getString(R.string.tv_message_031, phaseTitle(phase.current.phase),
+            phaseTitle(phase.next.setting.phase), time(phase.next.setting.startMinute))
+    }
+    private fun open(target: Page) {
+        if (page == Page.SCHEDULE && target != page && dirty()) {
+            confirmDiscard { open(target) }; return
+        }
+        page = target
+        render(resetScroll = true)
+    }
     private fun render(resetScroll: Boolean = false) {
         val focused = currentFocus?.tag as? String
         val previousScroll = if (::scroll.isInitialized && !resetScroll) scroll.scrollY else 0
-        nativeValue = null; warmthValue = null; firstControl = null
+        homeBacklight = null; homeWarmth = null; warmthValue = null; firstControl = null
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; setPadding(dp(32), dp(24), dp(32), dp(24))
-            setBackgroundColor(Color.rgb(12, 18, 29))
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(35, 29, 43), Color.rgb(15, 20, 33), Color.rgb(12, 16, 27)))
         }
         setContentView(root)
         val rail = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, dp(20), 0) }
         root.addView(rail, LinearLayout.LayoutParams(dp(176), -1))
-        rail.addView(label(getString(R.string.tv_text_001), 21, accent).apply { setTypeface(null, Typeface.BOLD); setPadding(dp(8), dp(8), 0, dp(18)) })
+        rail.addView(label(getString(R.string.tv_text_001), 20, ink).apply {
+            setTypeface(null, Typeface.BOLD)
+            setCompoundDrawablesWithIntrinsicBounds(R.drawable.tv_moon, 0, 0, 0)
+            compoundDrawablePadding = dp(8)
+            gravity = Gravity.CENTER_VERTICAL
+        }, LinearLayout.LayoutParams(-1, dp(54)).apply { bottomMargin = dp(26) })
         Page.values().forEach { target ->
             val item = makeButton(getString(target.title), "nav-${target.name}", target == page) { open(target) }
             rail.addView(item, LinearLayout.LayoutParams(-1, dp(54)).apply { bottomMargin = dp(8) })
             if (target == page) activeNav = item
         }
-        rail.addView(label(getString(R.string.tv_text_002), 13, muted).apply { setPadding(dp(8), dp(16), 0, 0) })
+        rail.addView(makeButton(getString(if (TvLayers.paused) R.string.tv_resume_filter else R.string.tv_pause_filter),
+            "pause-filters", TvLayers.paused) {
+            TvLayers.pause(this, !TvLayers.paused)
+            render()
+        }, LinearLayout.LayoutParams(-1, dp(60)).apply { topMargin = dp(18) })
+        rail.addView(Space(this), LinearLayout.LayoutParams(1, 0, 1f))
+        rail.addView(label(getString(R.string.tv_rail, BuildConfig.VERSION_NAME), 14, muted)
+            .apply { setPadding(dp(8), 0, 0, dp(8)) })
         scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false; isVerticalScrollBarEnabled = false }
         root.addView(scroll, LinearLayout.LayoutParams(0, -1, 1f))
         rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(6), dp(4), dp(6), dp(16)) }
         scroll.addView(rows, FrameLayout.LayoutParams(-1, -2))
         text(getString(page.title), 30, bold = true)
-        statusView = text(summary(), 17, muted).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
+        statusView = text(pageSummary(), 17, muted).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
         when (page) {
             Page.HOME -> home()
             Page.SCHEDULE -> schedule()
-            Page.WARMTH -> warmth()
-            Page.DIAGNOSTICS -> diagnostics()
-            Page.SETTINGS -> settings()
+            Page.ADVANCED -> {
+                if (!Settings.canDrawOverlays(this)) button(getString(R.string.tv_text_009), "permission") { permission() }
+                gainControl()
+                settings()
+                text(getString(R.string.tv_page_diagnostics), 22, accent, true)
+                diagnostics()
+            }
         }
         renderedState = stateKey()
         firstControl = firstFocusable(rows)
         firstControl?.let { first -> activeNav?.nextFocusRightId = first.id; first.nextFocusLeftId = activeNav?.id ?: View.NO_ID }
-        val restored = focused?.let { root.findViewWithTag<View>(it) }?.takeIf { it.isEnabled && it.isFocusable }
+        val restored = focused?.takeUnless { resetScroll }?.let { root.findViewWithTag<View>(it) }?.takeIf { it.isEnabled && it.isFocusable }
         (restored ?: firstControl ?: activeNav)?.requestFocus()
-        scroll.post { scroll.scrollTo(0, previousScroll) }
+        scroll.post {
+            scroll.scrollTo(0, previousScroll)
+            restored?.let { it.requestRectangleOnScreen(android.graphics.Rect(0, 0, it.width, it.height), true) }
+        }
+    }
+    private fun updateTiles() {
+        fun on(enabled: Boolean) = getString(if (enabled) R.string.tv_message_068 else R.string.tv_message_069)
+        val actual = prefs.nativeLevel?.let { "$it%" } ?: "�"
+        val strength = TvDisplayService.runtime().optInt("overlay_strength", 0)
+        homeBacklight?.text = getString(R.string.tv_backlight_tile, on(prefs.backlightEnabled), actual)
+        homeWarmth?.text = getString(R.string.tv_warmth_tile, on(prefs.warmthEnabled), strength)
     }
     private fun home() {
-        val hero = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(18), dp(10), dp(18), dp(10)); background = panel() }
-        rows.addView(hero, LinearLayout.LayoutParams(-1, dp(88)).apply { topMargin = dp(12); bottomMargin = dp(12) })
-        nativeValue = label(prefs.nativeLevel?.let { "$it%" } ?: "—", 44, ink).apply { setTypeface(null, Typeface.BOLD) }
-        hero.addView(nativeValue, LinearLayout.LayoutParams(dp(148), -2))
-        val detail = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        hero.addView(detail, LinearLayout.LayoutParams(0, -2, 1f))
-        detail.addView(label(getString(R.string.tv_text_003), 18, ink))
-        detail.addView(label(if (prefs.rootBackend) getString(R.string.tv_message_012) else getString(R.string.tv_message_013), 15, muted))
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        rows.addView(controls, LinearLayout.LayoutParams(-1, dp(88)).apply { topMargin = dp(8); bottomMargin = dp(16) })
+        fun tile(key: String, enabled: Boolean, action: () -> Unit): Button {
+            val b = makeButton("", key, enabled, action).apply {
+                textSize = 21f; setTypeface(null, Typeface.BOLD)
+            }
+            controls.addView(b, LinearLayout.LayoutParams(0, -1, 1f).apply {
+                if (controls.childCount > 0) leftMargin = dp(12)
+            })
+            return b
+        }
+        homeBacklight = tile("home-backlight", prefs.backlightEnabled) {
+            command(if (prefs.backlightEnabled) "pause" else "resume")
+        }.apply { isEnabled = prefs.backlightEnabled || setup() == TvSetupStep.READY }
+        homeWarmth = tile("home-warmth", prefs.warmthEnabled) {
+            if (prefs.warmthEnabled || AutomationState(this).temporary("warmth") != null) command("warmth_off")
+            else if (!Settings.canDrawOverlays(this)) permission()
+            else { prefs.warmthEnabled = true; command("warmth"); render() }
+        }
+        updateTiles()
         val activeProbe = setup() == TvSetupStep.PROBING
         if (activeProbe) {
             actions(listOf(getString(R.string.tv_message_014) to {}, getString(R.string.tv_message_015) to { command("revert") })).first().isEnabled = false
@@ -168,10 +240,25 @@ class TvActivity : Activity() {
             TvSetupStep.PROBE -> actions(listOf(getString(R.string.tv_message_021) to { confirmProbe() }, getString(R.string.tv_message_022) to { command("read") }))
             TvSetupStep.CONFIRM -> actions(listOf(getString(R.string.tv_message_023) to { confirmNative() }, getString(R.string.tv_message_024) to { confirmProbe() }))
             TvSetupStep.RECOVERY -> actions(listOf(getString(R.string.tv_message_025) to { command("restore") }, getString(R.string.tv_message_026) to { confirmKeep() }))
-            TvSetupStep.READY -> actions(listOf((if (prefs.backlightEnabled) getString(R.string.tv_message_027) else getString(R.string.tv_message_028)) to {
-                command(if (prefs.backlightEnabled) "pause" else "resume") }, getString(R.string.tv_message_029) to { command("read") }))
+            TvSetupStep.READY -> Unit
         }
-        if (prefs.backlightEnabled && setup() != TvSetupStep.READY) button(getString(R.string.tv_text_005), "home-pause") { command("pause") }
+        val options = comfort()
+        val shortcut = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        rows.addView(shortcut, LinearLayout.LayoutParams(-1, dp(56)).apply { bottomMargin = dp(14) })
+        fun quick(text: String, key: String, selected: Boolean = false, action: () -> Unit) {
+            shortcut.addView(makeButton(text, key, selected, action).apply {
+                gravity = Gravity.CENTER; textSize = 16f; setPadding(dp(5), 0, dp(5), 0)
+            }, LinearLayout.LayoutParams(0, -1, 1f).apply { if (shortcut.childCount > 0) leftMargin = dp(10) })
+        }
+        quick(getString(R.string.tv_temperature, options.kelvin), "quick-kelvin") { temperature() }
+        quick(getString(R.string.tv_software_dim, options.dim), "quick-dim", options.dim != 0) {
+            number(getString(R.string.tv_dim_title), options.dim, 0, 100, { "$it%" }) {
+                change(options.copy(dim = it))
+            }
+        }
+        quick(getString(R.string.tv_darkroom, getString(if (options.darkroom) R.string.tv_message_068 else R.string.tv_message_069)),
+            "quick-dark", options.darkroom) { change(options.copy(darkroom = !options.darkroom)) }
+        text(getString(R.string.tv_hold), 17, accent, true)
         val p = policy()
         val group = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         rows.addView(group, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
@@ -179,51 +266,71 @@ class TvActivity : Activity() {
             val card = makeButton(getString(R.string.tv_message_030, phaseTitle(setting.phase), setting.level, time(setting.startMinute)), "phase-${setting.phase}") {
                 command("phase", setting.phase)
             }.apply { gravity = Gravity.CENTER; textSize = 18f; isEnabled = setup() == TvSetupStep.READY && !activeProbe }
-            group.addView(card, LinearLayout.LayoutParams(0, dp(86), 1f).apply { if (index > 0) leftMargin = dp(10) })
+            group.addView(card, LinearLayout.LayoutParams(0, dp(94), 1f).apply { if (index > 0) leftMargin = dp(10) })
         }
-        val phase = p.at(Instant.now(), ZoneId.systemDefault())
-        text(getString(R.string.tv_message_031, phaseTitle(phase.current.phase), phaseTitle(phase.next.setting.phase), time(phase.next.setting.startMinute)), 15, muted)
-        text(getString(R.string.tv_text_006), 14, muted)
+        warmthValue = text(outputStatus(), 15, muted).apply { setPadding(0, dp(10), 0, 0) }
+    }
+    private fun outputStatus(): String = when {
+        GainOutput.exclusive -> GainOutput.detail
+        !Settings.canDrawOverlays(this) -> getString(R.string.tv_permission_tip)
+        comfort().darkroom -> getString(R.string.tv_dark_tip)
+        page == Page.ADVANCED -> GainOutput.detail
+        else -> getString(R.string.tv_text_006)
+    }
+    private fun change(options: Comfort) {
+        if (options.independent && !Settings.canDrawOverlays(this)) { permission(); return }
+        prefs.store.edit().putString(Comfort.KEY, options.encode()).apply()
+        if (GainOutput.selected) {
+            if (options.darkroom || options.kelvin == 6500) GainOutput.stop(this)
+            else GainOutput.update(this)
+        }
+        ComfortService.sync(this)
+        render()
+    }
+    private fun temperature() {
+        val options = comfort()
+        number(getString(R.string.tv_temperature_title), options.kelvin / 100, 10, 65,
+            { getString(R.string.tv_message_051, it * 100) }) { change(options.copy(kelvin = it * 100)) }
     }
     private fun schedule() {
-        toggle(getString(R.string.tv_text_007), prefs.backlightEnabled, "schedule-enable", prefs.backlightEnabled || setup() == TvSetupStep.READY) {
-            command(if (it) "resume" else "pause")
-        }
-        if (setup() != TvSetupStep.READY) button(getString(R.string.tv_text_008), "schedule-setup") { open(Page.HOME) }
-        text(if (scheduleDraft == null) getString(R.string.tv_message_032) else getString(R.string.tv_message_033), 15, muted)
         val settings = scheduleDraft?.toList() ?: policy().settings
         columns(settings) { setting ->
             text(phaseTitle(setting.phase), 22, accent, true)
-            text(if (setting.phase == Phase.DAY) getString(R.string.tv_message_034) else getString(R.string.tv_message_035, setting.phase.minimum, setting.phase.maximum), 13, muted)
-            button("${setting.level}%", "level-${setting.phase}") {
+            button(getString(R.string.tv_level, setting.level), "level-${setting.phase}") {
                 number(getString(R.string.tv_message_036, phaseTitle(setting.phase)), setting.level, setting.phase.minimum, setting.phase.maximum, { "$it%" }) { edit(setting.copy(level = it)) }
-            }.textSize = 29f
+            }
             button(time(setting.startMinute), "time-${setting.phase}") { clock(setting.startMinute) { edit(setting.copy(startMinute = it)) } }
-            button(getString(R.string.tv_message_037, setting.fadeSeconds), "fade-${setting.phase}") { fade(setting.fadeSeconds) { edit(setting.copy(fadeSeconds = it)) } }
-        }
-        if (scheduleDraft != null) actions(listOf(getString(R.string.tv_message_038) to {
-            try { prefs.save(BrightnessPolicy(scheduleDraft!!.toList())); scheduleDraft = null; command(); render() }
-            catch (error: IllegalArgumentException) { message(error.message ?: getString(R.string.tv_message_039)) }
-        }, getString(R.string.tv_message_040) to { scheduleDraft = null; render() }))
-        text(getString(if (prefs.strictTransitions) R.string.tv_message_041 else R.string.tv_smooth_limits, ZoneId.systemDefault()), 14, muted)
-    }
-    private fun warmth() {
-        warmthValue = text(prefs.warmthStatus, 18, accent)
-        val permission = Settings.canDrawOverlays(this)
-        if (!permission) button(getString(R.string.tv_text_009), "warmth-permission") {
-            try { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
-            catch (_: RuntimeException) { message(getString(R.string.tv_message_042)) }
-        }
-        toggle(getString(R.string.tv_text_010), prefs.warmthEnabled, "warmth-enable", permission) { prefs.warmthEnabled = it; command("warmth"); render() }
-        toggle(getString(R.string.tv_text_011), prefs.linked, "warmth-linked") { prefs.linked = it; command("warmth"); render() }
-        if (prefs.linked) columns(Phase.values().toList()) { phase ->
-            text(phaseTitle(phase), 21, accent, true)
-            button(getString(R.string.tv_message_043, prefs.warmth(phase)), "warmth-$phase") {
-                number(getString(R.string.tv_message_044, phaseTitle(phase)), prefs.warmth(phase), 0, 100, { "$it%" }) {
-                    prefs.store.edit().putInt("warmth-$phase", it).apply(); command("warmth"); render()
+            if (prefs.linked) {
+                val index = setting.phase.ordinal
+                val strength = warmDraft?.get(index) ?: prefs.warmth(setting.phase)
+                button(getString(R.string.tv_message_043, strength), "warmth-${setting.phase}") {
+                    number(getString(R.string.tv_message_044, phaseTitle(setting.phase)), strength, 0, 100, { "$it%" }) {
+                        if (warmDraft == null) warmDraft = Phase.values().map { phase -> prefs.warmth(phase) }.toIntArray()
+                        warmDraft!![index] = it
+                        render()
+                    }
                 }
             }
-        } else {
+            button(getString(R.string.tv_message_037, setting.fadeSeconds), "fade-${setting.phase}") { fade(setting.fadeSeconds) { edit(setting.copy(fadeSeconds = it)) } }
+        }
+        if (dirty()) actions(listOf(getString(R.string.tv_message_038) to {
+            try {
+                val valid = BrightnessPolicy(settings.toList())
+                prefs.store.edit().apply {
+                    if (scheduleDraft != null) valid.settings.forEach {
+                        putInt("${it.phase}-level", it.level); putInt("${it.phase}-start", it.startMinute)
+                        putInt("${it.phase}-fade", it.fadeSeconds)
+                    }
+                    warmDraft?.let { values -> Phase.values().forEach { putInt("warmth-$it", values[it.ordinal]) } }
+                }.apply()
+                val timesChanged = scheduleDraft != null
+                scheduleDraft = null; warmDraft = null
+                command(if (timesChanged) "reconcile" else "warmth"); render()
+            } catch (error: IllegalArgumentException) { message(error.message ?: getString(R.string.tv_message_039)) }
+        }, getString(R.string.tv_message_040) to { scheduleDraft = null; warmDraft = null; render() }))
+        text(getString(R.string.tv_warmth_options), 21, accent, true)
+        toggle(getString(R.string.tv_text_011), prefs.linked, "warmth-linked", !dirty()) { prefs.linked = it; command("warmth"); render() }
+        if (!prefs.linked) {
             button(getString(R.string.tv_message_045, time(prefs.warmthStart)), "warmth-start") { clock(prefs.warmthStart) {
                 if (it == prefs.warmthEnd) message(getString(R.string.tv_message_046)) else { prefs.warmthStart = it; command("warmth"); render() }
             } }
@@ -236,15 +343,32 @@ class TvActivity : Activity() {
                 }
             }
         }
-        val colour = prefs.store.getInt("warmth-colour", 40)
-        button(getString(R.string.tv_message_050, 500 + colour * 30), "warmth-colour") {
-            number(getString(R.string.tv_text_013), colour, 0, 100, { getString(R.string.tv_message_051, 500 + it * 30) }) {
-                prefs.store.edit().putInt("warmth-colour", it).apply(); command("warmth"); render()
+        button(getString(R.string.tv_message_050, comfort().kelvin), "warmth-colour") { temperature() }
+        button(getString(R.string.tv_message_052, prefs.warmthFade), "warmth-fade") { fade(prefs.warmthFade) { prefs.warmthFade = it; command("warmth"); render() } }
+        text(getString(if (prefs.strictTransitions) R.string.tv_message_041 else R.string.tv_smooth_limits, ZoneId.systemDefault()), 14, muted)
+    }
+    private fun permission() {
+        try { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
+        catch (_: RuntimeException) { message(getString(R.string.tv_message_042)) }
+    }
+    private fun gainControl() {
+        if (!GainOutput.available(this) && !GainOutput.blocked) return
+        warmthValue = text(outputStatus(), 16, accent)
+        button(getString(when {
+            GainOutput.blocked -> R.string.tv_gain_recover
+            GainOutput.selected -> R.string.tv_gain_stop
+            else -> R.string.tv_gain_start
+        }), "gain") {
+            when {
+                GainOutput.blocked -> GainOutput.recover(this)
+                GainOutput.selected -> GainOutput.stop(this)
+                !GainOutput.canStart() -> message(getString(R.string.tv_gain_first))
+                else -> AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                    .setTitle(R.string.tv_gain_start).setMessage(R.string.tv_gain_warning)
+                    .setNegativeButton(R.string.tv_text_020, null)
+                    .setPositiveButton(R.string.tv_gain_accept) { _, _ -> GainOutput.start(this); render() }.show()
             }
         }
-        button(getString(R.string.tv_message_052, prefs.warmthFade), "warmth-fade") { fade(prefs.warmthFade) { prefs.warmthFade = it; command("warmth"); render() } }
-        button(getString(R.string.tv_text_014), "warmth-off") { command("warmth_off"); render() }
-        text(getString(R.string.tv_text_015), 14, muted)
     }
     private fun diagnostics() {
         text(getString(R.string.tv_message_053, packageName, BuildConfig.SOURCE_SHA.take(12), BuildConfig.BUILD_ID, BuildConfig.BACKEND_PROTOCOL), 15, muted)
@@ -261,7 +385,7 @@ class TvActivity : Activity() {
             getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(getString(R.string.tv_message_058), DiagnosticsExporter.report(this)))
             message(getString(R.string.tv_message_059))
         }
-        text(DiagnosticsExporter.report(this), 13, muted).typeface = Typeface.MONOSPACE
+        button(getString(R.string.tv_report), "diag-view") { message(DiagnosticsExporter.report(this)) }
     }
     private fun settings() {
         button(getString(R.string.automation_title), "settings-automation") { startActivity(Intent(this, TvAutomationActivity::class.java)) }
@@ -276,7 +400,9 @@ class TvActivity : Activity() {
         }
         text(getString(R.string.tv_transition_pause), 14, muted)
         text(getString(R.string.tv_text_023), 22, accent, true)
-        button(if (prefs.rootBackend) getString(R.string.tv_message_060) else getString(R.string.tv_message_061), "settings-backend") { chooseBackend(!prefs.rootBackend) }
+        button(if (prefs.rootBackend) getString(R.string.tv_message_060) else getString(R.string.tv_message_061), "settings-backend") {
+            chooseBackend(!prefs.rootBackend)
+        }.isEnabled = !GainOutput.exclusive
         text(getString(R.string.tv_text_024), 15, muted)
         button(getString(R.string.tv_text_025), "settings-transfer") {
             AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setMessage(getString(R.string.tv_text_026))
@@ -305,6 +431,7 @@ class TvActivity : Activity() {
             .setNegativeButton(getString(R.string.tv_text_020), null).setPositiveButton(getString(R.string.tv_text_042)) { _, _ -> command("keep") }.show()
     }
     private fun chooseBackend(root: Boolean) {
+        if (GainOutput.exclusive) { message(GainOutput.detail); return }
         AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle(if (root) getString(R.string.tv_message_063) else getString(R.string.tv_message_064))
             .setMessage(getString(R.string.tv_message_067, if (root) getString(R.string.tv_message_065) else getString(R.string.tv_message_066)))
             .setNegativeButton(getString(R.string.tv_text_020), null).setPositiveButton(getString(R.string.tv_text_043)) { _, _ -> command(if (root) "use_root_read" else "use_apk_read") }.show()
@@ -318,7 +445,7 @@ class TvActivity : Activity() {
         TvDisplayService.command(this, name, phase)
         refreshState()
     }
-    private fun panel() = GradientDrawable().apply { setColor(Color.rgb(24, 35, 51)); cornerRadius = dp(12).toFloat() }
+    private fun panel() = GradientDrawable().apply { setColor(Color.rgb(24, 30, 45)); cornerRadius = dp(12).toFloat() }
     private fun firstFocusable(group: ViewGroup): View? {
         for (i in 0 until group.childCount) {
             val child = group.getChildAt(i)
@@ -337,11 +464,20 @@ class TvActivity : Activity() {
         gravity = Gravity.START or Gravity.CENTER_VERTICAL; minHeight = dp(54); setPadding(dp(16), dp(8), dp(16), dp(8))
         background = StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply { setColor(accent); cornerRadius = dp(10).toFloat(); setStroke(dp(2), Color.WHITE) })
-            addState(intArrayOf(), GradientDrawable().apply { setColor(if (selected) Color.rgb(37, 78, 82) else Color.rgb(27, 40, 58)); cornerRadius = dp(10).toFloat() })
+            addState(intArrayOf(), GradientDrawable().apply { setColor(if (selected) Color.rgb(86, 53, 53) else Color.rgb(36, 43, 61)); cornerRadius = dp(10).toFloat() })
         }
         setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf(android.R.attr.state_focused), intArrayOf()),
             intArrayOf(Color.rgb(102, 117, 137), Color.rgb(9, 26, 30), ink)))
         setOnClickListener { action() }
+        if (!key.startsWith("nav-")) setOnKeyListener { v, keyCode, event ->
+            if (key == "pause-filters" || keyCode != KeyEvent.KEYCODE_DPAD_LEFT || event.action != KeyEvent.ACTION_DOWN) false
+            else {
+                val left = v.focusSearch(View.FOCUS_LEFT)
+                if (left == null || left.tag?.toString()?.startsWith("nav-") == true) {
+                    activeNav?.requestFocus() == true
+                } else false
+            }
+        }
     }
     private fun button(value: String, key: String, action: () -> Unit): Button = makeButton(value, key, action = action).also {
         rows.addView(it, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })

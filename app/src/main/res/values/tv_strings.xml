@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string translatable="false" name="tv_text_001">RED MOON</string>
+    <string translatable="false" name="tv_text_001">Red Moon</string>
     <string translatable="false" name="tv_text_002">A4 display control</string>
     <string translatable="false" name="tv_text_003">Last confirmed backlight</string>
     <string translatable="false" name="tv_text_004">Connect backlight</string>
     <string translatable="false" name="tv_text_005">Pause native schedule</string>
-    <string translatable="false" name="tv_text_006">Phase buttons hold until the next scheduled boundary. Warmth remains independent.</string>
+    <string translatable="false" name="tv_text_006">OK toggles a schedule. Pausing backlight keeps the current level.</string>
     <string translatable="false" name="tv_text_007">Backlight schedule</string>
     <string translatable="false" name="tv_text_008">Finish connection setup on Home</string>
     <string translatable="false" name="tv_text_009">Allow warmth over other apps</string>
@@ -97,7 +97,7 @@
     <string translatable="false" name="tv_message_034">Maximum · 70–100%</string>
     <string translatable="false" name="tv_message_035">Minimum · %1$d–%2$d%%</string>
     <string translatable="false" name="tv_message_036">%1$s backlight</string>
-    <string translatable="false" name="tv_message_037">Fade %1$ds</string>
+    <string translatable="false" name="tv_message_037">Light fade  %1$ds</string>
     <string translatable="false" name="tv_message_038">Save schedule</string>
     <string translatable="false" name="tv_message_039">Invalid schedule</string>
     <string translatable="false" name="tv_message_040">Cancel changes</string>
@@ -150,4 +150,33 @@
     <string translatable="false" name="tv_smooth_limits">Day ≥ Dusk ≥ Dim. Smooth fades move from actual brightness to the capped target without overshoot; incoming phase ranges apply at the end. Times use %1$s.</string>
     <string name="tv_enforce_schedule" translatable="false">Keep scheduled brightness enforced</string>
     <string name="tv_continuity_explanation" translatable="false">Boot and wake recovery run automatically for enabled features. By default, manual TV brightness is retained until the next phase. Enforcement reapplies the schedule after a changed reading; Pause always stops it.</string>
+    <string translatable="false" name="tv_page_advanced">Advanced</string>
+    <string translatable="false" name="tv_rail">TV   /   v%1$s</string>
+    <string translatable="false" name="tv_advanced_tip">Display connection, automation and diagnostics</string>
+    <string translatable="false" name="tv_discard">Discard schedule changes?</string>
+    <string translatable="false" name="tv_discard_yes">Discard</string>
+    <string translatable="false" name="tv_edit_tip">Select a value with OK. Save all three phases together.</string>
+    <string translatable="false" name="tv_backlight_tile">Backlight   ·   %1$s\n%2$s</string>
+    <string translatable="false" name="tv_warmth_tile">Warmth   ·   %1$s\n%2$d%%</string>
+    <string translatable="false" name="tv_hold">Hold backlight until the next phase</string>
+    <string translatable="false" name="tv_level">Backlight  %1$d%%</string>
+    <string translatable="false" name="tv_warmth_options">Warmth options</string>
+    <string translatable="false" name="tv_gain_start">Try native warmth for this session</string>
+    <string translatable="false" name="tv_gain_stop">Restore blue gain and return to overlay</string>
+    <string translatable="false" name="tv_gain_recover">Check and restore original blue gain</string>
+    <string translatable="false" name="tv_gain_first">Turn on warmth, choose below 6500 K and turn off Darkroom first.</string>
+    <string translatable="false" name="tv_gain_warning">Experimental A4 mode reduces blue in the current TV picture preset. Strength follows the warmth schedule. Temperature scales the maximum reduction.\n\nKeep the input and picture mode unchanged. Standby, Warmth Off or ending the session requests restoration. A power loss or picture change may require manual recovery. The original blue gain must be zero.</string>
+    <string translatable="false" name="tv_gain_accept">Start session</string>
+    <string translatable="false" name="tv_report">View diagnostic report</string>
+    <string translatable="false" name="tv_software_dim">Screen dim   %1$d%%</string>
+    <string translatable="false" name="tv_dim_title">Screen dim � 0 to 100</string>
+    <string translatable="false" name="tv_darkroom">Darkroom   �   %1$s</string>
+    <string translatable="false" name="tv_dark_tip">Darkroom replaces scheduled tint. Select Darkroom again to return.</string>
+    <string translatable="false" name="tv_permission_tip">Allow display over other apps in Advanced to use software filters.</string>
+    <string translatable="false" name="tv_temperature">Colour   %1$d K</string>
+    <string translatable="false" name="tv_temperature_title">Colour � 1000 K warm to 6500 K neutral</string>
+    <string translatable="false" name="tv_comfort">Red Moon TV � Screen dim or Darkroom</string>
+    <string translatable="false" name="tv_pause_filter">Pause filters</string>
+    <string translatable="false" name="tv_resume_filter">Resume filters</string>
+    <string translatable="false" name="tv_pause_tip">Filters paused for this session. Backlight remains independent.</string>
 </resources>

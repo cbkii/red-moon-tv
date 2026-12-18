@@ -30,24 +30,27 @@ internal object GainOutput {
         private set
     @Volatile var detail = "Overlay"
         private set
-    private var bank = 0
+    @Volatile private var bank = 0
     private var pipe: Pipe? = null // serial thread only
-    private var view: TvWarmthOverlay? = null // main thread only
+    private var watched = java.lang.ref.WeakReference<TvWarmthOverlay>(null)
+    private val view get() = watched.get()
     val exclusive get() = selected || busy || blocked
     fun available(context: Context) = Build.FINGERPRINT == WarmthWindowPolicy.FIRMWARE &&
         TvPreferences(context).rootBackend && !android.os.Process.is64Bit()
-    fun canStart() = view?.let { it.isAttachedToWindow && !it.profile.isOff } == true && !exclusive
-    fun watch(candidate: TvWarmthOverlay) { view = candidate }
+    fun canStart() = view?.let { it.isAttachedToWindow && !it.profile.isOff && !it.context.comfort().darkroom && it.context.comfort().kelvin < 6500 } == true && !exclusive
+    fun watch(candidate: TvWarmthOverlay) { watched = java.lang.ref.WeakReference(candidate) }
     fun forget(candidate: TvWarmthOverlay) {
         if (candidate !== view) return
-        view = null
+        watched.clear()
         if (selected) stop(candidate.context)
     }
     fun runtime(data: JSONObject): JSONObject {
-        data.put("gain_selected", selected).put("gain_busy", busy).put("gain_blocked", blocked)
+        data.put("gain_bank", bank).put("gain_selected", selected).put("gain_busy", busy).put("gain_blocked", blocked)
             .put("gain_blue", confirmed).put("gain_status", detail)
         if (exclusive) data.put("warmth_requested", data.optInt("overlay_strength"))
             .put("overlay_strength", 0).put("overlay_attached", false)
+        data.put("filters_paused", TvLayers.paused).put("filter_window", TvLayers.attached).put("filter_alpha", TvLayers.alpha)
+        if (!TvLayers.attached) data.put("overlay_attached", false)
         return data
     }
     private fun journal(context: Context) =
@@ -69,17 +72,21 @@ internal object GainOutput {
         selected = false
         update(context)
     }
-    fun update(context: Context) {
+    fun target(context: Context, strength: Int) =
+        GainLease.target(TvFilterMath.blueReduction(context.comfort().kelvin, strength))
+    fun update(context: Context) { dispatch(context, true) }
+    private fun dispatch(context: Context, allowRecovery: Boolean) {
         val app = context.applicationContext
         main.removeCallbacks(pulse)
         val id = epoch.incrementAndGet()
-        val target = if (selected) GainLease.target(view?.profile?.intensity ?: 0) else 0
+        val target = if (selected) target(context, view?.profile?.intensity ?: 0) else 0
         busy = true
-        detail = if (selected) "Checking native gain…" else "Restoring blue gain…"
+        if (confirmed != target || !selected) detail = if (selected) "Checking native gain…" else "Restoring blue gain…"
         serial.execute {
             if (epoch.get() != id) return@execute
             val store = journal(app)
             var failure = false
+            val wasLeased = pipe != null
             try {
                 if (pipe == null && (store.contains(KEY) || target != 0)) {
                     check(available(app))
@@ -104,7 +111,10 @@ internal object GainOutput {
                     check(worker != null)
                     if (confirmed != target) {
                         check(store.edit().putString(KEY, "$bank $confirmed $target").commit())
-                        if (epoch.get() != id) return@execute
+                        if (epoch.get() != id) {
+                            check(store.edit().putString(KEY, "$bank $confirmed $confirmed").commit())
+                            return@execute
+                        }
                     }
                     worker.send("set $target", target.toString())
                     if (confirmed != target) {
@@ -129,8 +139,14 @@ internal object GainOutput {
                     selected -> "Native blue gain $confirmed"
                     else -> "Overlay"
                 }
+                // A dead worker cannot run its finally block. One new, restore-only
+                // handshake must observe the recorded bank and an owned value first.
+                if (blocked && wasLeased && allowRecovery) {
+                    dispatch(app, false)
+                    return@post
+                }
                 if (selected) main.postDelayed(pulse, 8000)
-                else if (!blocked) view?.showOverlay()
+                else TvLayers.refresh(app)
                 app.sendBroadcast(Intent(TvDisplayService.STATUS).setPackage(app.packageName))
             }
         }
@@ -171,6 +187,7 @@ internal object GainOutput {
             error("Gain worker timed out")
         }
         fun send(command: String, reply: String) {
+            check(process.isAlive)
             output.write(command); output.newLine(); output.flush()
             check(receive(8500) == "GAIN1 $reply")
         }

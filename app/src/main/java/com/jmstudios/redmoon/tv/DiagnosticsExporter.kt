@@ -68,7 +68,8 @@ object DiagnosticsExporter {
             .put("settings", JSONObject().apply {
                 try { prefs.policy().settings.forEach { put(it.phase.name, JSONObject().put("level", it.level).put("start", it.startMinute).put("fade", it.fadeSeconds)) } }
                 catch (error: IllegalArgumentException) { put("error", error.message) }
-                put("linked", prefs.linked); put("warmth_fade", prefs.warmthFade)
+                put("kelvin", context.comfort().kelvin); put("software_dim", context.comfort().dim)
+                put("darkroom", context.comfort().darkroom); put("linked", prefs.linked); put("warmth_fade", prefs.warmthFade)
             })
             .put("native_state", prefs.readState).put("native_level", prefs.nativeLevel ?: JSONObject.NULL)
             .put("write_context_ready", prefs.writeContextReady).put("probe_restored", prefs.probeComplete)
