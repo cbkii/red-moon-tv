@@ -2,6 +2,8 @@
 
 This is the Toshiba 50C350KP / internal 50C351P, xiaoyushan A4, Android TV 9/API 28, armeabi-v7a. The native menu's PWM path is established; control from this APK is **not yet verified**. Use an unchanged signed artifact and record its source SHA, package, APK SHA-256, signer, firmware fingerprint and build ID before testing.
 
+For intermittent flicker, use the [passive trace and A4 panel procedure](A4-WARMTH-2026-12-18.md). Before testing standby, confirm a working independent wake path. Deep standby on this set cuts ADB and SSH. A non-wakeup alarm cannot wake it.
+
 ## ADB collection: start here
 
 The standalone [a4-collect.py](../scripts/a4-collect.py) runs on **Termux on your phone or on a workstation, outside `adb shell`**. It needs Python 3.8+ and an existing ADB connection; the TV needs neither Python nor an uploaded script. It uses only the Python standard library. On Termux, install missing prerequisites with `pkg install python android-tools`. If you are currently at the TV's `xiaoyushan:/ $` prompt, run `exit` first.
