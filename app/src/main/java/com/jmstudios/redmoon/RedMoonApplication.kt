@@ -19,6 +19,8 @@ class RedMoonApplication: Application() {
         Log.i("onCreate -- Initializing appContext")
         app = this
         super.onCreate()
+        if (android.os.Build.VERSION.SDK_INT >= 28 && Application.getProcessName() == packageName)
+            com.jmstudios.redmoon.tv.GainOutput.recover(this)
         // All active entry points belong to the TV fork. Legacy phone profiles/themes
         // require credential storage and must never run during Direct Boot.
     }

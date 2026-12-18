@@ -29,14 +29,25 @@ class TvWarmthOverlay(context: Context) : View(context) {
             val changed = field != value
             field = value
             if (value.isOff) close() else {
-                if (addedAt == null) {
-                    configureBuffer()
-                    windows.addView(this, params)
-                    addedAt = SystemClock.uptimeMillis()
+                GainOutput.watch(this)
+                if (GainOutput.selected) {
+                    if (changed) GainOutput.update(context)
+                } else if (!GainOutput.exclusive) {
+                    showOverlay()
+                    if (changed) invalidate()
                 }
-                if (changed) invalidate()
             }
         }
+
+    fun showOverlay() {
+        if (addedAt == null && !profile.isOff && !GainOutput.exclusive &&
+            android.provider.Settings.canDrawOverlays(context)) {
+            configureBuffer()
+            windows.addView(this, params)
+            addedAt = SystemClock.uptimeMillis()
+            invalidate()
+        }
+    }
 
     @Suppress("DEPRECATION")
     private fun configureBuffer() {
@@ -63,8 +74,13 @@ class TvWarmthOverlay(context: Context) : View(context) {
         Log.i("RedMoonWarmth", "detached strength=${profile.intensity}")
         super.onDetachedFromWindow()
     }
-    fun attached() = addedAt != null && isAttachedToWindow
+    // Attachment here means the selected output has acknowledged this strength.
+    // Diagnostics reports the actual window separately from the gain lease.
+    fun attached() = if (GainOutput.selected)
+        GainOutput.confirmed == GainLease.target(profile.intensity) && !GainOutput.blocked
+        else addedAt != null && isAttachedToWindow
     fun repair() {
+        if (GainOutput.exclusive) return
         if (WarmthWindowPolicy.repair(!profile.isOff, attached(), addedAt, SystemClock.uptimeMillis())) {
             Log.w("RedMoonWarmth", "repairing lost window")
             close()
@@ -72,6 +88,10 @@ class TvWarmthOverlay(context: Context) : View(context) {
         }
     }
     fun close() {
+        GainOutput.forget(this)
+        detachWindow()
+    }
+    fun detachWindow() {
         if (addedAt != null) {
             try { windows.removeViewImmediate(this) } catch (_: IllegalArgumentException) { /* Already detached. */ }
             finally { addedAt = null }

@@ -9,10 +9,14 @@ import dalvik.system.PathClassLoader;
 import java.lang.reflect.Method;
 
 /** Root shell qualification entry point. No Android component, install hook or background daemon. */
-public final class A4PanelTrial implements PanelGainTrial.Panel {
+public final class A4PanelTrial implements PanelGainTrial.Panel, GainLease.Bank {
+    private final int mode;
     private final Method getter, range, input, setter;
 
-    private A4PanelTrial() throws Exception {
+    private A4PanelTrial() throws Exception { this(6); }
+    A4PanelTrial(int mode) throws Exception {
+        if (mode != 1 && mode != 6) throw new IllegalArgumentException("Unknown bank");
+        this.mode = mode;
         Class<?> api = Class.forName("com.mediatek.twoworlds.tv.TVNative", true,
             new PathClassLoader("/system/priv-app/TvSettingsPlus/TvSettingsPlus.apk",
                 "/vendor/lib:/system/lib", ClassLoader.getSystemClassLoader()));
@@ -29,10 +33,23 @@ public final class A4PanelTrial implements PanelGainTrial.Panel {
     public boolean measuredContext() throws Exception {
         int packed = (int) range.invoke(null, -1, PanelGainTrial.BLUE);
         return (short) packed == -25 && (short) (packed >>> 16) == 25 &&
-            "TV".equals(input.invoke(null)) && get("g_video__picture_mode") == 6 &&
-            get("g_consumer_disp__hdr_flag") == 0 && get("g_consumer_video__color_temperature") == 0 &&
+            "TV".equals(input.invoke(null)) && get("g_video__picture_mode") == mode &&
+            get("g_consumer_disp__hdr_flag") == 0 && get("g_consumer_video__color_temperature") == (mode == 1 ? 2 : 0) &&
             get("g_consumer_video__wb_2points_gain_r") == 0 &&
             get("g_consumer_video__wb_2points_gain_g") == 0;
+    }
+    public int readChecked() throws Exception {
+        if (!measuredContext()) throw new IllegalStateException("Different picture bank");
+        int blue = read();
+        if (!measuredContext()) throw new IllegalStateException("Unstable picture bank");
+        return blue;
+    }
+    public void compareAndSet(int expected, int value) throws Exception {
+        GainLease.check(expected);
+        GainLease.check(value);
+        if (readChecked() != expected || read() != expected) throw new IllegalStateException("Lost gain ownership");
+        if ((int) setter.invoke(null, -1, PanelGainTrial.BLUE, value, 3) != 0)
+            throw new IllegalStateException("Setter rejected");
     }
     public int set(int value) throws Exception {
         if ((value != 0 && value != PanelGainTrial.TARGET) || !measuredContext() ||

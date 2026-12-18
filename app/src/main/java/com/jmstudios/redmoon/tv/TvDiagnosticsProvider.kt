@@ -19,7 +19,9 @@ class TvDiagnosticsProvider : ContentProvider() {
                        selectionArgs: Array<out String>?, sortOrder: String?): Cursor {
         require(uri.path in setOf("/report", "/automation") && selection == null && selectionArgs == null) { "Only /report and /automation are supported" }
         return MatrixCursor(arrayOf("report"), 1).apply {
-            addRow(arrayOf(if (uri.path == "/automation") AutomationState(requireNotNull(context)).report().toString() else DiagnosticsExporter.report(requireNotNull(context))))
+            addRow(arrayOf(if (uri.path == "/automation") AutomationState(requireNotNull(context)).report().apply {
+                GainOutput.runtime(getJSONObject("runtime"))
+            }.toString() else DiagnosticsExporter.report(requireNotNull(context))))
         }
     }
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {

@@ -53,7 +53,7 @@ object DiagnosticsExporter {
             .put("test", JSONObject().put("at", prefs.store.getLong("test-start-at", 0)).put("seconds", prefs.store.getInt("test-seconds", -1))
                 .put("from", prefs.store.getInt("test-from", -1)).put("target", prefs.store.getInt("test-target", -1)))
             .put("session_state", prefs.sessionState().name)
-            .put("runtime", TvDisplayService.runtime())
+            .put("runtime", GainOutput.runtime(TvDisplayService.runtime()))
             .put("manual_hold_until", prefs.store.getLong("manual-hold-until", 0))
             .put("current_native_error", prefs.store.getString("current-native-error", "none"))
             .put("last_native_event", prefs.store.getString("last-native-event", "none"))
