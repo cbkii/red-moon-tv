@@ -202,7 +202,7 @@ class TvActivity : Activity() {
     }
     private fun updateTiles() {
         fun on(enabled: Boolean) = getString(if (enabled) R.string.tv_message_068 else R.string.tv_message_069)
-        val actual = prefs.nativeLevel?.let { "$it%" } ?: "—"
+        val actual = prefs.nativeLevel?.let { "$it%" } ?: "â€”"
         val strength = TvDisplayService.runtime().optInt("overlay_strength", 0)
         homeBacklight?.text = getString(R.string.tv_backlight_tile, on(prefs.backlightEnabled), actual)
         homeWarmth?.text = getString(R.string.tv_warmth_tile, on(prefs.warmthEnabled), strength)

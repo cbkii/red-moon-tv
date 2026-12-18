@@ -10,13 +10,11 @@ import java.lang.reflect.Method;
 
 /** Root shell qualification entry point. No Android component, install hook or background daemon. */
 public final class A4PanelTrial implements PanelGainTrial.Panel, GainLease.Bank {
-    private final int mode;
+    final int mode;
     private final Method getter, range, input, setter;
 
-    private A4PanelTrial() throws Exception { this(6); }
-    A4PanelTrial(int mode) throws Exception {
-        if (mode != 1 && mode != 6) throw new IllegalArgumentException("Unknown bank");
-        this.mode = mode;
+    private A4PanelTrial() throws Exception { this(false); }
+    A4PanelTrial(boolean detect) throws Exception {
         Class<?> api = Class.forName("com.mediatek.twoworlds.tv.TVNative", true,
             new PathClassLoader("/system/priv-app/TvSettingsPlus/TvSettingsPlus.apk",
                 "/vendor/lib:/system/lib", ClassLoader.getSystemClassLoader()));
@@ -26,6 +24,9 @@ public final class A4PanelTrial implements PanelGainTrial.Panel, GainLease.Bank 
         setter = api.getDeclaredMethod("setConfigValue_native", int.class, String.class, int.class, int.class);
         getter.setAccessible(true); range.setAccessible(true);
         input.setAccessible(true); setter.setAccessible(true);
+        // A second PathClassLoader cannot own the already-loaded TV JNI library.
+        mode = detect ? get("g_video__picture_mode") : 6;
+        if (mode != 1 && mode != 6) throw new IllegalStateException("Unknown bank");
     }
 
     private int get(String key) throws Exception { return (int) getter.invoke(null, -1, key); }

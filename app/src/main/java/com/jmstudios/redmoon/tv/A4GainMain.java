@@ -39,12 +39,8 @@ public final class A4GainMain {
                     !WarmthWindowPolicy.FIRMWARE.equals(Build.FINGERPRINT)) throw new IllegalStateException("A4 only");
             verify(SETTINGS, "bd4d3399257ca02b4ef2c3007a0e5e6133d8b4b8f198dab8804221d509587a90");
             verify(JNI, "ad2866188a5f7bfd714bb2c3690bdfeb1b31421589eb935d73238f76cfee159a");
-            A4PanelTrial panel = new A4PanelTrial(1);
-            int bank = 1;
-            if (!panel.measuredContext()) {
-                panel = new A4PanelTrial(6);
-                bank = 6;
-            }
+            A4PanelTrial panel = new A4PanelTrial(true);
+            int bank = panel.mode;
             if (!panel.measuredContext()) throw new IllegalStateException("Unsupported picture bank");
             GainLease lease = new GainLease(panel);
             BlockingQueue<String> commands = new ArrayBlockingQueue<>(2);
