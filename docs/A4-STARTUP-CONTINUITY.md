@@ -109,20 +109,3 @@ All `/data/*` operations in this feature are confined to this explicitly chosen 
 | Packaging | generated compatibility, schema 5 collector, script/module packager, APK manifest; CI plus source-bound bundle checks. |
 
 Run `python3 -m unittest discover -s scripts/ci -p 'test_*.py'` and the canonical debug/TESTING/release JVM/lint/assemble lanes. Record exact source/APK hash for every device run. A green software result is not an invented optical/boot timing result. Keep PR #1 draft until the resulting A4 evidence is accepted; this work does not merge or publish a stable release.
-
-### Optional memory priority trial
-
-The A4 killed both foreground processes in a split-renderer experiment. The
-single-window implementation has an **off by default** option in Advanced on
-the measured A4 firmware with the root backend. Pause native scheduling to
-change it. Higher priority can move memory pressure onto other apps, including
-a player. Leave it off unless willing to accept that trade-off.
-
-After a successful read under the exclusive lease, the existing root worker
-checks the owning app's process name and installed APK mapping. It can change
-only a foreground-service score of 200 to 99, once per lease. It never polls
-for a score or changes global thresholds. A normal release or EOF attempts
-to put 200 back through the same descriptor only if the value is still 99.
-Android may supersede the request. A killed worker can leave the new score
-until Android changes it or that app process exits. No protection survives
-process death. Qualification and the uncertainty rules still apply.

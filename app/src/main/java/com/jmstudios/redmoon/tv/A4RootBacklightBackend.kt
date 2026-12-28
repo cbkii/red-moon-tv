@@ -20,7 +20,6 @@ class A4RootBacklightBackend(context: Context) : BacklightBackend {
     private var sequence = 0
     private var token = ""
     private var broken = false
-    private var priorityTrial = false
     private val stderr = StringBuilder()
     private fun connect() {
         check(!broken) { "Root worker failed; explicitly restart before another attempt" }
@@ -32,10 +31,8 @@ class A4RootBacklightBackend(context: Context) : BacklightBackend {
         val bindings = A4NativeBridge.installedPaths(app)
         // Paths come from PackageManager. Quoting still handles whitespace and shell metacharacters.
         fun quote(value: String) = "'" + value.replace("'", "'\\''") + "'"
-        priorityTrial = TvStorage.preferences(app).getBoolean("a4-priority-trial", false)
-        val owner = if (priorityTrial) " " + android.os.Process.myPid() else ""
         val command = "CLASSPATH=${quote(apk)} exec /system/bin/app_process32 /system/bin " +
-            "--nice-name=${quote(app.packageName + ":a4-root")} com.jmstudios.redmoon.tv.A4RootMain ${quote(token)} ${quote(bindings)}$owner"
+            "--nice-name=${quote(app.packageName + ":a4-root")} com.jmstudios.redmoon.tv.A4RootMain ${quote(token)} ${quote(bindings)}"
         val child = try { ProcessBuilder("su", "-c", command).start() }
             catch (error: IOException) { throw IllegalStateException("Root service unavailable before startup", error) }
         process = child
@@ -112,7 +109,6 @@ class A4RootBacklightBackend(context: Context) : BacklightBackend {
         // Close stdin first: the root worker owns its own exit/lease cleanup; no numeric PID kill.
         try { output?.close() } catch (_: IOException) {}
         output = null
-        if (priorityTrial) runCatching { process?.waitFor(250, TimeUnit.MILLISECONDS) }
         process?.destroy(); process = null
         reader?.shutdownNow(); reader = null
         input = null; identity = null; contextIdentity = null

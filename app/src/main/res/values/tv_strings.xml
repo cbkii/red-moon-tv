@@ -155,6 +155,4 @@
     <string translatable="false" name="tv_pause_filter">Pause filters</string>
     <string translatable="false" name="tv_resume_filter">Resume filters</string>
     <string translatable="false" name="tv_pause_tip">Filters paused for this session. Backlight remains independent.</string>
-    <string name="tv_priority_trial" translatable="false">A4 root memory priority trial</string>
-    <string name="tv_priority_explain" translatable="false">While the root worker holds display control, request higher memory priority for Red Moon (200 to 99). Other apps may close sooner. Android can override this, and a killed worker may leave it in effect until the app exits. Pause scheduling to change this option.</string>
 </resources>
