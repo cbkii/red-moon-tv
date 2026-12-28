@@ -25,11 +25,18 @@ def snapshot(text, package):
     runtime = report['runtime']
     keys = ('pid', 'reason', 'screen_on', 'operation', 'health_elapsed', 'next_health_elapsed',
             'next_boundary_at', 'overlay_attached', 'overlay_strength', 'warmth_state',
-            'brightness_state', 'generation', 'pending', 'native_claimed')
+            'brightness_state', 'generation', 'pending', 'native_claimed',
+            'filter_window', 'filter_alpha', 'gain_selected', 'gain_busy', 'gain_blocked', 'gain_blue')
     sample = {k: runtime.get(k) for k in keys}
     sample.update({k: report.get(k) for k in ('source_sha', 'report_at', 'native_level',
                    'sample_current_process', 'sample_age_ms', 'recovery_pending')})
     sample['phase'] = report.get('schedule', {}).get('phase')
+    # Do not export the device fingerprint, boot identifier or input label.
+    context = report.get('sample_context')
+    if isinstance(context, str):
+        match = re.search(r':picture=(\d+):input=.+:hdr=(-?\d+)$', context)
+        if match:
+            sample.update(picture=int(match[1]), raw_hdr=int(match[2]))
     for key in ('writes', 'calls', 'errors'):
         sample[key] = report.get('metrics', {}).get(key)
     return sample

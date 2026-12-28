@@ -36,3 +36,17 @@ class CaptureTest(unittest.TestCase):
         self.assertNotIn('private', str(clean))
         with self.assertRaises(ValueError):
             watch.snapshot(dump, watch.PACKAGES[-1])
+
+    def test_recovered_tint_alone_is_distinct_from_combined_dimming(self):
+        def sample(alpha):
+            return watch.snapshot(json.dumps(dict(
+                package=watch.PACKAGES[0], schema=5,
+                sample_context='root:private:boot:id=private:picture=6:input=7:private:hdr=0',
+                runtime=dict(overlay_attached=True, overlay_strength=30,
+                             filter_window=True, filter_alpha=alpha, gain_blue=0)
+            )), watch.PACKAGES[0])
+        partial, full = sample(57), sample(126)
+        self.assertEqual(partial['overlay_strength'], full['overlay_strength'])
+        self.assertNotEqual(partial['filter_alpha'], full['filter_alpha'])
+        self.assertEqual((6, 0, 0), (full['picture'], full['raw_hdr'], full['gain_blue']))
+        self.assertNotIn('private', json.dumps(full))

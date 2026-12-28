@@ -51,6 +51,17 @@ class DisplayContinuityTest {
         assertTrue(suppressSoftwareTint(false, true, 0))
     }
 
+    @Test fun restoredComfortRemainsPresentThroughoutWarmthRecovery() {
+        val options = Comfort.decode("1000,50,0", 5)
+        val path = "custom|1000|5|30"
+        val target = WarmthState(5, 0)
+        for ((now, alpha) in listOf(1000L to 126, 19000L to 108, 36999L to 89)) {
+            val state = requireNotNull(FadeClock.warmth(path, "custom", now, 36000, target)).first
+            val colour = TvFilterMath.argb(options.kelvin, state.strength, options.dim, options.darkroom)
+            assertEquals(alpha, colour ushr 24)
+        }
+    }
+
     @Test fun enforcementDoesNotFightAnotherWriter() {
         val guard = EnforcementGuard()
         assertTrue(guard.allow(0))
