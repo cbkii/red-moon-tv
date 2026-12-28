@@ -27,10 +27,9 @@ class TvWarmthOverlay(owner: Context) {
                 if (changed && GainOutput.selected) GainOutput.update(context)
             }
         }
-    fun detachWindow() = TvLayers.refresh(context)
-    fun attached() = if (GainOutput.selected)
+    fun attached() = if (GainOutput.selected && GainOutput.suppressTint)
         GainOutput.confirmed == GainOutput.target(context, profile.intensity) && !GainOutput.blocked
-        else !GainOutput.exclusive && (TvLayers.attached || context.comfort().kelvin == 6500)
+        else !GainOutput.suppressTint && (TvLayers.attached || context.comfort().kelvin == 6500)
     fun repair() {
         if (!GainOutput.exclusive && !profile.isOff) TvLayers.refresh(context)
     }
@@ -44,7 +43,6 @@ class TvWarmthOverlay(owner: Context) {
 internal object TvLayers {
     private var window: FilterView? = null
     private var strength = 0
-    private var standalone = false
     var paused = false
         private set
     fun pause(context: Context, value: Boolean) {
@@ -55,20 +53,30 @@ internal object TvLayers {
     val attached get() = window?.isAttachedToWindow == true
     val alpha get() = (window?.argb ?: 0) ushr 24
     fun warmth(context: Context, value: Int) { strength = value; refresh(context) }
-    fun independent(context: Context, enabled: Boolean) { standalone = enabled; refresh(context) }
-    fun refresh(context: Context) {
+    fun remove() {
+        window?.detachWindow()
+        window = null
+    }
+    fun refresh(context: Context, applied: (() -> Unit)? = null) {
         val options = context.comfort()
-        val tint = if (GainOutput.exclusive) 0 else strength
-        val dark = standalone && options.darkroom && !GainOutput.exclusive
-        val argb = TvFilterMath.argb(options.kelvin, tint, if (standalone) options.dim else 0, dark)
-        if (paused || argb == 0 || !android.provider.Settings.canDrawOverlays(context) ||
-            !context.getSystemService(android.os.PowerManager::class.java).isInteractive) {
-            window?.detachWindow()
-            window = null
+        val tint = if (GainOutput.suppressTint) 0 else strength
+        val argb = TvFilterMath.argb(options.kelvin, tint, options.dim, options.darkroom && !GainOutput.suppressTint)
+        if (paused || !android.provider.Settings.canDrawOverlays(context) ||
+            !context.getSystemService(android.os.PowerManager::class.java).isInteractive ||
+            argb == 0) {
+            remove()
+            applied?.invoke()
             return
         }
         val view = window ?: FilterView(context.applicationContext).also { window = it }
-        try { view.display(argb) }
+        try {
+            view.display(argb)
+            // Wait for the next traversal of the independent dim layer. A
+            // superseded request cannot authorise a setter on the serial worker.
+            if (applied != null) view.postOnAnimation { view.post {
+                if (window === view && view.argb == argb && view.isAttachedToWindow) applied()
+            } }
+        }
         catch (failure: RuntimeException) {
             view.detachWindow()
             window = null

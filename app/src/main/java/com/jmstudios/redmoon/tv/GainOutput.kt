@@ -10,6 +10,7 @@ import android.os.SystemClock
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.BufferedWriter
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -35,6 +36,8 @@ internal object GainOutput {
     private var watched = java.lang.ref.WeakReference<TvWarmthOverlay>(null)
     private val view get() = watched.get()
     val exclusive get() = selected || busy || blocked
+    private var handingOff = false
+    val suppressTint get() = suppressSoftwareTint(handingOff, blocked, confirmed)
     fun available(context: Context) = Build.FINGERPRINT == WarmthWindowPolicy.FIRMWARE &&
         TvPreferences(context).rootBackend && !android.os.Process.is64Bit()
     fun canStart() = view?.let { it.isAttachedToWindow && !it.profile.isOff && !it.context.comfort().darkroom && it.context.comfort().kelvin < 6500 } == true && !exclusive
@@ -47,7 +50,7 @@ internal object GainOutput {
     fun runtime(data: JSONObject): JSONObject {
         data.put("gain_bank", bank).put("gain_selected", selected).put("gain_busy", busy).put("gain_blocked", blocked)
             .put("gain_blue", confirmed).put("gain_status", detail)
-        if (exclusive) data.put("warmth_requested", data.optInt("overlay_strength"))
+        if (suppressTint) data.put("warmth_requested", data.optInt("overlay_strength"))
             .put("overlay_strength", 0).put("overlay_attached", false)
         data.put("filters_paused", TvLayers.paused).put("filter_window", TvLayers.attached).put("filter_alpha", TvLayers.alpha)
         if (!TvLayers.attached) data.put("overlay_attached", false)
@@ -62,10 +65,9 @@ internal object GainOutput {
         }
     }
     fun start(context: Context) {
-        val candidate = view ?: return
+        if (view == null) return
         if (!available(context) || !canStart()) return
         selected = true
-        candidate.detachWindow()
         update(context)
     }
     fun stop(context: Context) {
@@ -103,9 +105,18 @@ internal object GainOutput {
                 val worker = pipe
                 if (target == 0) {
                     worker?.send("end", "closed")
+                    confirmed = 0
+                    // "closed" is sent only after conditional restoration and readback.
+                    // Restore tint immediately, without waiting for process exit or disk.
+                    main.post {
+                        if (epoch.get() == id) {
+                            handingOff = false
+                            blocked = false
+                            TvLayers.refresh(app)
+                        }
+                    }
                     worker?.close()
                     pipe = null
-                    confirmed = 0
                     check(store.edit().remove(KEY).commit())
                 } else {
                     check(worker != null)
@@ -115,6 +126,19 @@ internal object GainOutput {
                             check(store.edit().putString(KEY, "$bank $confirmed $confirmed").commit())
                             return@execute
                         }
+                    }
+                    if (confirmed == 0) {
+                        // Keep software warmth throughout root startup and read-only checks.
+                        // Only yield at the setter boundary, after the neutral layer is ready.
+                        val neutral = CountDownLatch(1)
+                        main.post {
+                            if (epoch.get() == id && selected) {
+                                handingOff = true
+                                TvLayers.refresh(app) { neutral.countDown() }
+                            }
+                        }
+                        check(neutral.await(2, TimeUnit.SECONDS)) { "Filter handoff timed out" }
+                        if (epoch.get() != id) return@execute
                     }
                     worker.send("set $target", target.toString())
                     if (confirmed != target) {
@@ -131,6 +155,7 @@ internal object GainOutput {
             main.post {
                 if (epoch.get() != id) return@post
                 busy = false
+                handingOff = false
                 blocked = store.contains(KEY) && failure
                 if (failure) selected = false
                 detail = when {
@@ -146,7 +171,7 @@ internal object GainOutput {
                     return@post
                 }
                 if (selected) main.postDelayed(pulse, 8000)
-                else TvLayers.refresh(app)
+                TvLayers.refresh(app)
                 app.sendBroadcast(Intent(TvDisplayService.STATUS).setPackage(app.packageName))
             }
         }

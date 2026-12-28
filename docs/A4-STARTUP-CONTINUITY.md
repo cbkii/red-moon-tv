@@ -6,13 +6,17 @@ This extends PR #1's native single-writer controller. New behaviour is implement
 
 - `LOCKED_BOOT_COMPLETED`, normal boot, package replacement, wake/display changes, foreground entry, time changes and a five-minute non-wakeup OS alarm reconcile enabled functions. Duplicate events do not duplicate workers or restart an active fade. No activity opens automatically.
 - Notification promotion precedes migration/hashing/native work. TV settings and journals use device-protected storage. On the first upgrade the old credential store is migrated after unlock; subsequent boots can start before unlock. Old CE bytes are retained as historical input but never used after the migration marker commits. Interrupted migration resumes; the journal is copied atomically before committing the marker.
-- The TV overlay avoids legacy Config/profiles/EventBus, keeps one non-focusable/non-touchable window and repairs detached windows. Startup/wake catch up to the current target without replaying an old fade. Ordinary schedule transitions still use configured, qualified fades.
+- The TV overlay avoids legacy Config/profiles/EventBus, keeps one non-focusable/non-touchable window and repairs detached windows. On restart and wake, a matching warmth transition resumes at its elapsed point. A qualified native fade starts at fresh, lease-protected readback and keeps its previous deadline where possible. Stale deadlines start a fresh configured duration. Neither path replays missed setters.
 - Saved enabled flags are not cleared by native failure/recovery. Brightness and warmth expose independent operation states. Root/overlay failure cannot disable the other feature.
 - Confirmed schedule adoption is lease-protected and checks compatibility/context/readback. New-boot confirmed records are archived and a fresh baseline is captured. Pending writes, probes, corrupt/unknown records and incompatible identities cannot be adopted. One previous epoch is retained; it is never an automatic restore instruction.
 - Native compatibility is generated from the controller/native/policy sources, separate from source/build provenance. UI/documentation-only rebuilds can retain approval; native/vendor/ABI changes invalidate it. This upgrade changes that contract, so read/probe/acknowledgement is required once. No approval is silently fabricated.
 - Transient reads/readiness have bounded 1/2/5/10/30-second backoff then coarse recovery. Root-consent failures wait for explicit Connect/Resume; late approvals cannot replay an old command. A pending setter outcome is never automatically retried.
-- Awake effect checks run every 60 seconds, coalescing with current readbacks; stable values cause zero writes. The selected worker stays reusable while native control needs it and closes when idle/standby. No permanent CPU/wake lock, new runtime dependency, staged executable or per-step shell process is added.
-- Manual brightness is respected to the next phase by default. Optional **Keep scheduled brightness enforced** is available in Settings and ADB (`enforce_schedule`); Pause/uncertain-write/ownership gates still win.
+- Awake effect checks run every 60 seconds. Display and audio playback callbacks request a coalesced read on the existing claimed worker after a one-second settling delay, at most once per six seconds. A silent vendor switch with no event still relies on the fallback check. Checks coalesce with recent readbacks and stable values cause zero writes. The selected worker stays reusable while native control needs it and closes when idle/standby. No permanent CPU/wake lock, new runtime dependency, staged executable or per-step shell process is added.
+- Manual brightness is respected to the next phase by default. Optional **Keep scheduled brightness enforced** is available in Settings and ADB (`enforce_schedule`); Pause, uncertain writes and ownership gates still win. After enforcement, another adjustment in the same process yields until the next phase or explicit Resume unless a monitor read confirmed the expected level at least a minute later. A delayed check alone cannot reset this protection.
+
+A single sticky foreground service now owns the combined layer. The software dim setting is included even on an external ensure request. Software-only recovery skips vendor hashing. Diagnostic startup history is saved asynchronously, so process loss can truncate that history. Use external lifecycle events to measure gaps. A display-only OFF suspends writes immediately but gives a still-interactive display one second to settle. Real screen-off removes the layer. Process loss still destroys the window.
+
+Native blue is optional. Tint stays on during worker preparation, then yields just before the setter. The neutral dim layer remains when configured. On exit the verified restoration reply releases the tint before waiting for worker shutdown. These operations are not an atomic panel swap. Failed restoration or an uncertain bank blocks tint to avoid a double correction.
 
 Health alarm intervals are not hard Android/OEM delivery guarantees. The app cannot render over the bootloader or prove HDMI/HDR optical coverage from a screenshot. Ordinary process death and intentional Force stop are separate cases.
 
@@ -105,3 +109,21 @@ All `/data/*` operations in this feature are confined to this explicitly chosen 
 | Packaging | generated compatibility, schema 5 collector, script/module packager, APK manifest; CI plus source-bound bundle checks. |
 
 Run `python3 -m unittest discover -s scripts/ci -p 'test_*.py'` and the canonical debug/TESTING/release JVM/lint/assemble lanes. Record exact source/APK hash for every device run. A green software result is not an invented optical/boot timing result. Keep PR #1 draft until the resulting A4 evidence is accepted; this work does not merge or publish a stable release.
+
+### Checking memory-related gaps
+
+Run `python3 scripts/a4-flicker.py -s TV_SERIAL --memory --seconds 120` during
+playback. The optional extra shell read checks the main process PID before
+and after reading the kernel's `oom_score_adj`. Missing or inaccessible scores
+are unknown. On this A4, ActivityManager still reported 200 while the kernel
+held 99. The death event's `am_adj` reflects Android's view. Match its PID to
+the kernel kill record before attributing a death to low memory. A requested
+`restart_delay_ms` does not measure the time until the window reattaches.
+
+On 28 December the A4 kernel selected Red Moon at 200 with cutoffs of 100
+and 200. The TV's existing playback supervisor now covers the foreground
+display service outside its original two players. It owns the conditional
+99 adjustment and restoration independently of the APK. This can shift
+pressure to other apps and offers no protection at a cutoff of zero.
+No Android setting, Magisk installation or priority change is performed by
+the trace or by Red Moon.

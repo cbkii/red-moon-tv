@@ -22,7 +22,13 @@ class PanelRunnerTest(unittest.TestCase):
         check = dict(base, warmth={'request_id': 'other'}) if changed else base
         self.sink = io.StringIO()
         self.sent = []
-        self.sink.close = lambda: self.sent.append(self.sink.getvalue())
+        # Capture this iteration's sink. GC of an earlier mock must never
+        # append its close event to the next scenario.
+        def close(sink=self.sink, sent=self.sent):
+            if not sink.closed:
+                sent.append(sink.getvalue())
+                io.StringIO.close(sink)
+        self.sink.close = close
         worker = Mock(stdin=self.sink, stdout=io.StringIO(
             '1 ready context=true blue=0\n2 confirmed blue=-20\n3 restored blue=0\n'))
         fixture = Path(__file__)

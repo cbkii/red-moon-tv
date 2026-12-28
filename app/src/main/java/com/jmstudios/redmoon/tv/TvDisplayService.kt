@@ -8,6 +8,8 @@ import android.os.*
 import android.provider.Settings
 import android.hardware.display.DisplayManager
 import android.view.Display
+import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.util.Log
 import com.jmstudios.redmoon.*
 import java.time.*
@@ -27,6 +29,7 @@ class TvDisplayService : Service() {
     private val queue = ControllerQueue(worker, { fail(it) }, { main.post { stopIfIdle(); scheduleIdleClose() } })
     private val session = UUID.randomUUID().toString()
     private val readiness = ReadinessRetry()
+    private val enforcement = EnforcementGuard()
     private var retryTask: Runnable? = null
     @Volatile private var retryAt = 0L
     @Volatile private var needsNativeStart = true
@@ -91,10 +94,21 @@ class TvDisplayService : Service() {
         val display = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
         return power && (display == null || display.state != Display.STATE_OFF)
     }
+    // Suspend writes immediately on display loss. Keep a live layer through a brief
+    // interactive mode switch. A real screen-off broadcast still tears it down.
+    private val settleDisplay = Runnable {
+        if (!destroyed && !screenOn && !displayAwake()) clearWarmth(true)
+    }
     private fun powerChanged() {
         val awake = displayAwake()
-        if (awake == screenOn) return
+        val interactive = getSystemService(PowerManager::class.java).isInteractive
+        if (awake == screenOn) {
+            if (!interactive && overlay != null) clearWarmth(true)
+            return
+        }
+        main.removeCallbacks(settleDisplay)
         screenOn = awake
+        TvLayers.refresh(this)
         cancelTransition(automation.temporary("brightness")?.optString("request_id")); cancelRetry()
         needsNativeStart = true; catchUp = true
         StartupEvents.record(this, if (awake) "wake" else "standby")
@@ -103,7 +117,8 @@ class TvDisplayService : Service() {
             if (preview) revertPreview.run() else reconcile(true, true)
         } else {
             brightnessState = DisplayRunState.STANDBY; warmthState = DisplayRunState.STANDBY
-            clearWarmth(true); status("Standby: native writes suspended")
+            if (interactive) main.postDelayed(settleDisplay, 1000) else clearWarmth(true)
+            status("Standby: native writes suspended")
             submit("standby-close", true) { controller.close() }
         }
     }
@@ -118,22 +133,61 @@ class TvDisplayService : Service() {
     private val displays = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(id: Int) { if (id == Display.DEFAULT_DISPLAY) powerChanged() }
         override fun onDisplayRemoved(id: Int) { if (id == Display.DEFAULT_DISPLAY) powerChanged() }
-        override fun onDisplayChanged(id: Int) { if (id == Display.DEFAULT_DISPLAY) powerChanged() }
+        override fun onDisplayChanged(id: Int) {
+            if (id != Display.DEFAULT_DISPLAY) return
+            powerChanged()
+            checkAfterSwitch()
+        }
+    }
+    // A hardware video preset may change without an Android display event.
+    // Observe playback edges without inspecting player identities or media.
+    private val playback = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
+            checkAfterSwitch()
+        }
+    }
+    private var listening = false
+    private var lastSwitchCheck = -6000L
+    private fun checkAfterSwitch() {
+        if (!destroyed && screenOn && controller.hasClaim() && !checkingSwitch) {
+            val wait = maxOf(1000L, lastSwitchCheck + 6000 - SystemClock.elapsedRealtime())
+            checkingSwitch = true
+            main.postDelayed(contextCheck, wait)
+        }
+    }
+    private var checkingSwitch = false
+    private val contextCheck = Runnable {
+        checkingSwitch = false
+        if (!destroyed && screenOn && !preview && controller.hasClaim() && queue.count == 0 &&
+            brightnessState == DisplayRunState.ACTIVE &&
+            SystemClock.elapsedRealtime() - (NativeSnapshot.value?.elapsed ?: 0L) >= 500L) {
+            lastSwitchCheck = SystemClock.elapsedRealtime()
+            monitor()
+        }
+    }
+    private fun monitor() {
+        submit("monitor") {
+            if (controller.hasClaim() && screenOn) {
+                controller.observe()
+                enforcement.observed(SystemClock.elapsedRealtime())
+            }
+        }
     }
     private val health = object : Runnable {
         override fun run() {
             if (destroyed) return
-            if (!prefs.identityReady) prefs.prepareIdentity { if (!destroyed) reconcile(false, startupCatchUp(catchUp, needsNativeStart, prefs.backlightEnabled)) }
+            if ((prefs.backlightEnabled || automation.pending()) && !prefs.identityReady) prefs.prepareIdentity { if (!destroyed) reconcile(false, startupCatchUp(catchUp, needsNativeStart, prefs.backlightEnabled)) }
             healthAt = SystemClock.elapsedRealtime()
             powerChanged()
             if (automation.nextExpiry()?.let { it <= System.currentTimeMillis() } == true) reconcile(false)
             try { if (screenOn) {
                 if (overlay?.attached() == false) overlay?.repair()
+                if (comfort().independent && !TvLayers.attached) TvLayers.refresh(this@TvDisplayService)
                 updateWarmth(prefs.policy(), Instant.now(), overlay == null)
                 val sample = NativeSnapshot.value
                 if ((prefs.backlightEnabled || automation.temporary("brightness")?.optString("kind") == "value") && !preview && queue.count == 0 &&
                     (sample == null || SystemClock.elapsedRealtime() - sample.elapsed >= 50000)) {
-                    if (controller.hasClaim()) submit("monitor") { controller.observe() }
+                    if (controller.hasClaim()) monitor()
                     else if (retryTask == null) reconcile(false, true)
                 }
             }
@@ -181,13 +235,18 @@ class TvDisplayService : Service() {
         getSystemService(DisplayManager::class.java).registerDisplayListener(displays, main)
         main.postDelayed(health, 60000)
         TvContinuity.arm(this)
-        prefs.prepareIdentity { if (!destroyed) reconcile(false, startupCatchUp(catchUp, needsNativeStart, prefs.backlightEnabled)) }
+        if (prefs.backlightEnabled || automation.pending() || overridePhase != null)
+            prefs.prepareIdentity { if (!destroyed) reconcile(false, startupCatchUp(catchUp, needsNativeStart, prefs.backlightEnabled)) }
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val reason = intent?.getStringExtra("reason") ?: if (intent == null) "sticky_restart" else "command"
         startReason = reason
         if (firstStart) { firstStart = false; StartupEvents.record(this, "start", reason) }
-        executeCommand(intent?.getStringExtra("command") ?: "ensure_running", intent)
+        val command = intent?.getStringExtra("command") ?: "ensure_running"
+        if (command !in setOf("ensure_running", "warmth", "warmth_off") && !prefs.identityReady)
+            prefs.prepareIdentity()
+        executeCommand(command, intent)
+        TvLayers.refresh(this)
         TvContinuity.arm(this)
         main.post { stopIfIdle(); TvContinuity.arm(this) }
         return START_STICKY
@@ -613,6 +672,14 @@ class TvDisplayService : Service() {
         prefs.store.edit().remove("current-native-error").apply()
         status("Native backlight $level / 100. ${if (prefs.writeContextReady) "Ready for a visible test." else "Read only: range or picture/boot context is unavailable."}")
     }
+    private fun scheduleRecheck() {
+        val token = generation.get()
+        main.postDelayed({
+            if (!destroyed && token == generation.get() && screenOn && !preview &&
+                (prefs.backlightEnabled || automation.temporary("brightness")?.optString("kind") == "value"))
+                reconcile(false, true)
+        }, 1000)
+    }
     private fun fail(error: Exception, failedGeneration: Int? = null) {
         val failureState = automationFailureState(failedGeneration, brightnessRequest?.first)
         finishBrightness(failureState, if (failureState == "rejected")
@@ -625,11 +692,11 @@ class TvDisplayService : Service() {
         try { controller.release() } catch (_: Exception) { controller.close() }
         val safe = try { controller.pendingRecovery()?.pending == null } catch (_: Exception) { false }
         var event: String? = null
-        if (error is ExternalBacklightChange && safe && prefs.enforceSchedule && !preview) {
+        if (error is ExternalBacklightChange && safe && prefs.enforceSchedule && !preview && enforcement.allow(SystemClock.elapsedRealtime())) {
             controller.retireConfirmed(); recoveryRequired = false
             edit.remove("manual-hold-until").putBoolean("native-blocked", false)
             event = "Scheduled brightness enforcement: readback changed; fresh baseline will be used"
-            main.postDelayed({ if (!destroyed && screenOn && (prefs.backlightEnabled || automation.temporary("brightness")?.optString("kind") == "value")) reconcile(true, true) }, 1000)
+            scheduleRecheck()
         } else if (error is ExternalBacklightChange && safe) {
             val until = try { prefs.policy().at(Instant.now(), ZoneId.systemDefault()).next.instant.toEpochMilli() }
                 catch (_: IllegalArgumentException) { null }
@@ -643,7 +710,7 @@ class TvDisplayService : Service() {
             controller.retireConfirmed(); recoveryRequired = false
             edit.remove("manual-hold-until").putBoolean("native-blocked", false)
             event = "Picture/input/HDR context changed; old restoration ownership discarded"
-            main.postDelayed({ if (!destroyed && screenOn && (prefs.backlightEnabled || automation.temporary("brightness")?.optString("kind") == "value")) reconcile(true, true) }, 1000)
+            scheduleRecheck()
         } else {
             edit.remove("manual-hold-until"); recoveryRequired = try { controller.pendingRecovery()?.let { it.pending != null || it.kind != "schedule" || it.identity.isBlank() } == true } catch (_: Exception) { true }
         }
@@ -657,7 +724,9 @@ class TvDisplayService : Service() {
         edit.commit()
         operation = "idle"
         status(event ?: "Native control stopped: $message. No automatic setter retry.")
-        controller.close()
+        // A known change is a clean read, not a broken transport. Keep the
+        // released worker warm through the settle delay. begin() claims anew.
+        if (event == null || brightnessState == DisplayRunState.MANUAL_HOLD) controller.close()
         if (event == null) {
             val uncertain = !safe
             val access = error is NativeAccessRequired || message.contains("permission", true) || message.contains("denied", true)
@@ -706,7 +775,7 @@ class TvDisplayService : Service() {
     }
     private fun stopIfIdle() {
         if (::prefs.isInitialized) TvContinuity.arm(this)
-        if (!destroyed && identityWaits.isEmpty() && warmthRequest == null && !automation.runningIn(session) && !automation.pending() && queue.count == 0 && !prefs.backlightEnabled && !prefs.warmthEnabled && overridePhase == null && !preview && (overlay == null || overlay!!.profile.isOff)) stopSelf()
+        if (!destroyed && identityWaits.isEmpty() && warmthRequest == null && !automation.runningIn(session) && !automation.pending() && queue.count == 0 && !prefs.backlightEnabled && !prefs.warmthEnabled && !(comfort().independent && Settings.canDrawOverlays(this)) && overridePhase == null && !preview && (overlay == null || overlay!!.profile.isOff)) stopSelf()
     }
     private fun reconcile(force: Boolean, bootstrap: Boolean = false) {
         val policy = try { prefs.policy() } catch (e: IllegalArgumentException) { status("Invalid schedule: ${e.message}"); return }
@@ -727,9 +796,18 @@ class TvDisplayService : Service() {
         val state = policy.at(now, ZoneId.systemDefault())
         if (overrideUntil?.let { now >= it } == true) clearOverride()
         scheduleNext(state.next.instant)
-        updateWarmth(policy, now, (bootstrap && catchUp) || overlay == null)
+        updateWarmth(policy, now, (bootstrap && catchUp) || warmthTarget == null)
         catchUp = false
         TvContinuity.arm(this)
+        val watch = prefs.backlightEnabled || automation.temporary("brightness")?.optString("kind") == "value"
+        if (watch != listening) {
+            val audio = getSystemService(AudioManager::class.java)
+            try {
+                if (watch) audio.registerAudioPlaybackCallback(playback, main)
+                else audio.unregisterAudioPlaybackCallback(playback)
+                listening = watch
+            } catch (_: RuntimeException) { Log.w("RedMoonTV", "Playback hint unavailable") }
+        }
         if (!screenOn) { brightnessState = DisplayRunState.STANDBY; return }
         if (preview) return
         val temporary = automation.temporary("brightness")
@@ -771,6 +849,7 @@ class TvDisplayService : Service() {
             if (token != generation.get() || !screenOn) return@submit
             controller.release()
             if (releaseManual || rebaseAfterExplicitResume) {
+                enforcement.reset()
                 check(controller.pendingRecovery()?.pending == null) { "Uncertain write still requires explicit recovery" }
                 controller.retireConfirmed(); rebaseAfterExplicitResume = false
                 prefs.store.edit().remove("manual-hold-until").apply()
@@ -782,13 +861,22 @@ class TvDisplayService : Service() {
                 return@submit
             }
             val current = controller.begin("schedule")
+            if (newBoundary) enforcement.reset()
             if (nativeAppliedAt == 0L) StartupEvents.record(this, "native_ready", "${setting.phase}:$current")
             prefs.store.edit().putBoolean("native-blocked", false).putString("active-boundary", boundaryKey).remove("current-native-error").apply()
             needsNativeStart = false; readiness.reset(); cancelRetry()
             prefs.readStarted(); prefs.readFinished()
             prefs.store.edit().remove("retryable-read").apply()
             brightnessState = DisplayRunState.ACTIVE
-            val duration = if (bootstrap) 0L else setting.fadeSeconds * 1000L
+            // Never substitute the final target on a sticky restart or bank change.
+            // Rebase on the verified live value, keeping the same deadline when possible.
+            val requested = setting.fadeSeconds * 1000L
+            val key = "$boundaryKey:${setting.level}:$requested:${temporary?.optString("request_id")}"
+            val stamp = System.currentTimeMillis()
+            val end = if (prefs.store.getString("fade-key", null) == key) prefs.store.getLong("fade-end", 0) else 0
+            val duration = FadeClock.remaining(stamp, end, requested, kotlin.math.abs(current - setting.level))
+            if (current != setting.level && duration > 0 && end != stamp + duration)
+                prefs.store.edit().putString("fade-key", key).putLong("fade-end", stamp + duration).apply()
             val fade = BrightnessFade(policy, setting, current, duration, prefs.strictTransitions, policy.band(baseSetting))
             status("${setting.phase.title} transition: confirmed native $current → ${setting.level}")
             val began = SystemClock.elapsedRealtime()
@@ -802,6 +890,8 @@ class TvDisplayService : Service() {
                 if (running) nextStep(token, fade.nextDelay(SystemClock.elapsedRealtime() - began)) { step() }
                 else {
                     controller.observe(); prefs.readFinished()
+                    if (prefs.store.contains("fade-key"))
+                        prefs.store.edit().remove("fade-key").remove("fade-end").apply()
                     finishBrightness("applied", "Confirmed native ${session.lastApplied}; expires ${temporary?.optLong("expires") ?: 0}", token)
                     if (nativeAppliedAt == 0L) {
                         nativeAppliedAt = SystemClock.elapsedRealtime()
@@ -866,12 +956,21 @@ class TvDisplayService : Service() {
         require(strength in 0..100 && colour in 0..100 && prefs.warmthFade in 0..888) { "Invalid warmth settings" }
         val target = WarmthState(colour, strength)
         if (warmthTask != null && warmthTarget != target) finishWarmth("cancelled", "Warmth schedule changed")
-        if (!immediate && warmthTarget == target && (warmthTask != null || (warmthRequest == null && (overlay?.attached() == true || strength == 0)))) return
+        if (warmthTarget == target && (warmthTask != null || (warmthRequest == null && (overlay?.attached() == true || strength == 0)))) return
         warmthTask?.let { main.removeCallbacks(it) }; warmthTask = null; warmthTarget = target
-        if (overlay == null && strength == 0) { warmthState = DisplayRunState.DISABLED; prefs.warmthStatus = "Warmth off"; finishWarmth("applied", "Warmth off"); return }
+        val duration = (warmthFadeOverride ?: warmOverride?.optInt("fade", prefs.warmthFade) ?: prefs.warmthFade) * 1000L
+        val key = "${nextBoundaryAt}:$colour:$strength:$duration:${warmOverride?.optString("request_id")}"
+        val resume = if (immediate && screenOn && (prefs.warmthEnabled || warmOverride != null))
+            FadeClock.warmth(prefs.store.getString("warmth-path", null), key, now.toEpochMilli(), duration, target) else null
+        if (resume == null && overlay == null && strength == 0) { warmthState = DisplayRunState.DISABLED; prefs.warmthStatus = "Warmth off"; finishWarmth("applied", "Warmth off"); return }
         if (overlay == null) overlay = TvWarmthOverlay(this)
         val view = overlay!!
-        val fade = WarmthTransition(WarmthState(view.profile.color, view.profile.intensity), target, if (immediate) 0 else (warmthFadeOverride ?: warmOverride?.optInt("fade", prefs.warmthFade) ?: prefs.warmthFade) * 1000L)
+        val from = resume?.first ?: WarmthState(view.profile.color, view.profile.intensity)
+        val fade = WarmthTransition(from, target, resume?.second ?: if (immediate) 0L else duration)
+        if (fade.duration > 0 && resume == null)
+            prefs.store.edit().putString("warmth-path", "$key|${now.toEpochMilli()}|${from.colour}|${from.strength}").apply()
+        else if (fade.duration == 0L && prefs.store.contains("warmth-path"))
+            prefs.store.edit().remove("warmth-path").apply()
         val began = SystemClock.elapsedRealtime()
         val warmId = warmthRequest
         fun complete(attempt: Int = 0) {
@@ -889,7 +988,11 @@ class TvDisplayService : Service() {
                     val profile = Profile(value.colour, value.strength, 0, false)
                     if (view.profile != profile) view.profile = profile
                     if (elapsed < fade.duration) main.postDelayed(this, fade.nextDelay(elapsed))
-                    else { warmthTask = null; complete(); stopIfIdle() }
+                    else {
+                        warmthTask = null
+                        if (prefs.store.contains("warmth-path")) prefs.store.edit().remove("warmth-path").apply()
+                        complete(); stopIfIdle()
+                    }
                     warmthState = if (strength > 0) DisplayRunState.ACTIVE else DisplayRunState.DISABLED
                     if (strength > 0 && warmthAttachedAt == 0L) main.post {
                         if (view.attached()) {
@@ -951,8 +1054,9 @@ class TvDisplayService : Service() {
         active = false; liveSession = null; instance = null
         destroyed = true; cancelTransition(); cancelRetry()
         idleTask?.cancel(false)
-        main.removeCallbacksAndMessages(null); clearWarmth(); unregisterReceiver(screens)
+        main.removeCallbacksAndMessages(null); clearWarmth(); TvLayers.remove(); unregisterReceiver(screens)
         getSystemService(DisplayManager::class.java).unregisterDisplayListener(displays)
+        if (listening) getSystemService(AudioManager::class.java).unregisterAudioPlaybackCallback(playback)
         StartupEvents.record(this, "destroy", session)
         // Let a bounded in-flight call settle before releasing its worker and lease.
         closeControllerExecutor(worker) { controller.close() }

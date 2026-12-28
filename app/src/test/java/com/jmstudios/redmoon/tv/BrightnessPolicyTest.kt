@@ -34,21 +34,22 @@ class BrightnessPolicyTest {
             catch (_: IllegalArgumentException) { }
         }
     }
-    @Test fun fadesStayInIncomingBandForEveryPossibleStartingLevel() {
+    @Test fun strictFadesRespectUserLimitsDuringBandEntry() {
         policy.settings.forEach { setting -> (0..100).forEach { current ->
             listOf(0L, 888000L).forEach { duration ->
                 val fade = BrightnessFade(policy, setting, current, duration)
                 for (elapsed in listOf(-1L, 0L, 1L, 500L, 444000L, 887999L, 888000L, 999999L))
-                    assertTrue(fade.valueAt(elapsed) in policy.band(setting))
+                    assertTrue(if (setting.phase == Phase.DAY) fade.valueAt(elapsed) <= setting.level
+                        else fade.valueAt(elapsed) >= setting.level)
                 assertEquals(setting.level, fade.valueAt(duration))
             }
         }}
     }
-    @Test fun hardBoundaryClampPrecedesFade() {
+    @Test fun duskEntersBandWithoutAStep() {
         val dusk = policy.settings[1]
         val fade = BrightnessFade(policy, dusk, 90, 1000)
-        assertEquals(80, fade.valueAt(0))
-        assertEquals(60, fade.valueAt(500))
+        assertEquals(90, fade.valueAt(0))
+        assertEquals(65, fade.valueAt(500))
         assertEquals(40, fade.valueAt(1000))
     }
     @Test fun errorValuesCannotBecomeBrightness() {
