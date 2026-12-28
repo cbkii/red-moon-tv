@@ -66,6 +66,12 @@ class DisplayContinuityTest {
         val guard = EnforcementGuard()
         assertTrue(guard.allow(0))
         assertFalse(guard.allow(6000))
-        assertTrue(guard.allow(60000))
+        guard.observed(59000)
+        assertFalse(guard.allow(60000))
+        assertFalse(guard.allow(121000))
+        guard.observed(122000)
+        assertTrue(guard.allow(123000))
+        guard.reset()
+        assertTrue(guard.allow(124000))
     }
 }

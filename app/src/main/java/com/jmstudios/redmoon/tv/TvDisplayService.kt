@@ -162,7 +162,15 @@ class TvDisplayService : Service() {
             brightnessState == DisplayRunState.ACTIVE &&
             SystemClock.elapsedRealtime() - (NativeSnapshot.value?.elapsed ?: 0L) >= 500L) {
             lastSwitchCheck = SystemClock.elapsedRealtime()
-            submit("monitor") { if (controller.hasClaim() && screenOn) controller.observe() }
+            monitor()
+        }
+    }
+    private fun monitor() {
+        submit("monitor") {
+            if (controller.hasClaim() && screenOn) {
+                controller.observe()
+                enforcement.observed(SystemClock.elapsedRealtime())
+            }
         }
     }
     private val health = object : Runnable {
@@ -179,7 +187,7 @@ class TvDisplayService : Service() {
                 val sample = NativeSnapshot.value
                 if ((prefs.backlightEnabled || automation.temporary("brightness")?.optString("kind") == "value") && !preview && queue.count == 0 &&
                     (sample == null || SystemClock.elapsedRealtime() - sample.elapsed >= 50000)) {
-                    if (controller.hasClaim()) submit("monitor") { controller.observe() }
+                    if (controller.hasClaim()) monitor()
                     else if (retryTask == null) reconcile(false, true)
                 }
             }
@@ -841,6 +849,7 @@ class TvDisplayService : Service() {
             if (token != generation.get() || !screenOn) return@submit
             controller.release()
             if (releaseManual || rebaseAfterExplicitResume) {
+                enforcement.reset()
                 check(controller.pendingRecovery()?.pending == null) { "Uncertain write still requires explicit recovery" }
                 controller.retireConfirmed(); rebaseAfterExplicitResume = false
                 prefs.store.edit().remove("manual-hold-until").apply()
@@ -852,6 +861,7 @@ class TvDisplayService : Service() {
                 return@submit
             }
             val current = controller.begin("schedule")
+            if (newBoundary) enforcement.reset()
             if (nativeAppliedAt == 0L) StartupEvents.record(this, "native_ready", "${setting.phase}:$current")
             prefs.store.edit().putBoolean("native-blocked", false).putString("active-boundary", boundaryKey).remove("current-native-error").apply()
             needsNativeStart = false; readiness.reset(); cancelRetry()

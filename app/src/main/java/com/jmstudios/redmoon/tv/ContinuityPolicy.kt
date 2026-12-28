@@ -57,12 +57,17 @@ internal object FadeClock {
     }
 }
 
-/** A second external adjustment in one minute yields to the other writer. */
+/** Worker only. The monitor itself can be over a minute late. Require a
+ * successful later observation before enforcing a second external change. */
 internal class EnforcementGuard {
     private var last: Long? = null
     fun allow(now: Long): Boolean {
-        if (last?.let { now - it in 0 until 60000L } == true) return false
+        if (last != null) return false
         last = now
         return true
     }
+    fun observed(now: Long) {
+        if (last?.let { now - it >= 60000L } == true) last = null
+    }
+    fun reset() { last = null }
 }
