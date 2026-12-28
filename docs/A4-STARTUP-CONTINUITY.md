@@ -109,3 +109,21 @@ All `/data/*` operations in this feature are confined to this explicitly chosen 
 | Packaging | generated compatibility, schema 5 collector, script/module packager, APK manifest; CI plus source-bound bundle checks. |
 
 Run `python3 -m unittest discover -s scripts/ci -p 'test_*.py'` and the canonical debug/TESTING/release JVM/lint/assemble lanes. Record exact source/APK hash for every device run. A green software result is not an invented optical/boot timing result. Keep PR #1 draft until the resulting A4 evidence is accepted; this work does not merge or publish a stable release.
+
+### Checking memory-related gaps
+
+Run `python3 scripts/a4-flicker.py -s TV_SERIAL --memory --seconds 120` during
+playback. The optional extra shell read checks the main process PID before
+and after reading the kernel's `oom_score_adj`. Missing or inaccessible scores
+are unknown. On this A4, ActivityManager still reported 200 while the kernel
+held 99. The death event's `am_adj` reflects Android's view. Match its PID to
+the kernel kill record before attributing a death to low memory. A requested
+`restart_delay_ms` does not measure the time until the window reattaches.
+
+On 28 December the A4 kernel selected Red Moon at 200 with cutoffs of 100
+and 200. The TV's existing playback supervisor now covers the foreground
+display service outside its original two players. It owns the conditional
+99 adjustment and restoration independently of the APK. This can shift
+pressure to other apps and offers no protection at a cutoff of zero.
+No Android setting, Magisk installation or priority change is performed by
+the trace or by Red Moon.

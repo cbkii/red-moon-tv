@@ -51,7 +51,31 @@ def events(text, package):
         if m[2] != 'am_low_memory' and not re.search(r'[\[,]' + re.escape(package) + r'[,/\]]', m[3]):
             continue
         # Do not export process arguments, crash details or unrelated app names.
-        yield {'at': float(m[1]), 'event': m[2]}
+        event = {'at': float(m[1]), 'event': m[2]}
+        fields = m[3].strip('[]').split(',')
+        if (m[2] == 'am_proc_died' and len(fields) == 5 and fields[2] == package
+                and re.fullmatch(r'[0-9]{1,9}', fields[1]) and re.fullmatch(r'-?[0-9]{1,4}', fields[3])):
+            event.update(pid=int(fields[1]), am_adj=int(fields[3]))
+        if (m[2] == 'am_schedule_service_restart' and len(fields) == 3
+                and fields[1].startswith(package + '/') and re.fullmatch(r'[0-9]{1,12}', fields[2])):
+            event['restart_delay_ms'] = int(fields[2])
+        yield event
+
+
+def kernel_score(adb, package, pid):
+    """Read only a live main process. The system's cached adjustment can differ."""
+    if package not in PACKAGES or type(pid) is not int or pid <= 0:
+        return None
+    try:
+        # A death between the service sample and either PID check leaves a gap.
+        value = adb(f'test "$(pidof {package})" = {pid} && '
+                    f'read -r score </proc/{pid}/oom_score_adj && '
+                    f'test "$(pidof {package})" = {pid} && echo "$score"').strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if re.fullmatch(r'-?[0-9]{1,4}', value) and -1000 <= int(value) <= 1000:
+        return int(value)
+    return None
 
 
 def main():
@@ -60,6 +84,7 @@ def main():
     parser.add_argument('--package', choices=PACKAGES, default=PACKAGES[0])
     parser.add_argument('--seconds', type=int, default=660)
     parser.add_argument('--interval', type=int, default=20)
+    parser.add_argument('--memory', action='store_true', help='Also sample the live kernel process adjustment')
     args = parser.parse_args()
     if not (0 <= args.seconds <= 86400 and 10 <= args.interval <= 300):
         parser.error('Use 0..86400 seconds, 10..300 between samples')
@@ -77,6 +102,8 @@ def main():
         stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
         try:
             sample = snapshot(adb('dumpsys', 'activity', 'service', args.package + SERVICE), args.package)
+            if args.memory:
+                sample['oom_score_adj'] = kernel_score(adb, args.package, sample.get('pid'))
             emit(dict(sample, host_utc=stamp))
             # Read a bounded tail. Lost transport or a wrapped log is a gap, never a pass.
             lines = adb('logcat', '-b', 'events', '-d', '-t', '500', '-v', 'epoch', '-s', *[tag + ':I' for tag in TAGS])
