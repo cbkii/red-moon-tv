@@ -28,6 +28,43 @@ class BacklightControllerTest {
         }
         override fun release() { held = false }
     }
+    @Test fun monitorAndReacquireAfterABankChangeNeverWriteASteadyTarget() {
+        val native = Fake()
+        val store = Memory()
+        val c = BacklightController(native, store, "active")
+        c.begin("schedule")
+        repeat(20) { c.observe() }
+        native.picture = "stream"
+        try { c.observe(); fail() } catch (_: BacklightContextChange) {}
+        c.release()
+        c.retireConfirmed()
+        repeat(3) {
+            assertEquals(66, c.begin("schedule"))
+            c.write(66)
+            c.observe()
+            c.release()
+        }
+        assertTrue(native.writes.isEmpty())
+        assertNull(store.record)
+    }
+
+    @Test fun bankChangeDuringSetterBlocksEvenAfterReturningToOriginalBank() {
+        val native = Fake()
+        val store = Memory()
+        val c = BacklightController(native, store, "active")
+        c.begin("schedule")
+        native.beforeWrite = { native.picture = "stream" }
+        try { c.write(65); fail() } catch (_: IllegalStateException) {}
+        c.release()
+        assertEquals(65, store.record!!.pending)
+        native.picture = "boot:picture"
+        val next = BacklightController(native, store, "restart")
+        try { next.begin("schedule"); fail() } catch (_: IllegalStateException) {}
+        assertFalse(native.held)
+        assertEquals(listOf(65), native.writes)
+        assertEquals(65, store.record!!.pending)
+    }
+
     @Test fun prepared_record_is_durable_before_setter_and_confirmed_only_after_readback() {
         val native = Fake(); val store = Memory(); val controller = BacklightController(native, store, "session")
         controller.begin("probe")

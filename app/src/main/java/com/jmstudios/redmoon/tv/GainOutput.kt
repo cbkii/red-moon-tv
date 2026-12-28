@@ -105,9 +105,18 @@ internal object GainOutput {
                 val worker = pipe
                 if (target == 0) {
                     worker?.send("end", "closed")
+                    confirmed = 0
+                    // "closed" is sent only after conditional restoration and readback.
+                    // Restore tint immediately, without waiting for process exit or disk.
+                    main.post {
+                        if (epoch.get() == id) {
+                            handingOff = false
+                            blocked = false
+                            TvLayers.refresh(app)
+                        }
+                    }
                     worker?.close()
                     pipe = null
-                    confirmed = 0
                     check(store.edit().remove(KEY).commit())
                 } else {
                     check(worker != null)
@@ -120,7 +129,7 @@ internal object GainOutput {
                     }
                     if (confirmed == 0) {
                         // Keep software warmth throughout root startup and read-only checks.
-                        // Only yield at the setter boundary, after the neutral layer replies.
+                        // Only yield at the setter boundary, after the neutral layer is ready.
                         val neutral = CountDownLatch(1)
                         main.post {
                             if (epoch.get() == id && selected) {

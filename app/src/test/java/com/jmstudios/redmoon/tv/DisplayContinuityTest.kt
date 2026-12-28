@@ -32,6 +32,7 @@ class DisplayContinuityTest {
         assertEquals(listOf(9, 1), writes)
         assertEquals(0L, FadeClock.remaining(10, 500, 0))
         assertEquals(60000L, FadeClock.remaining(10, 0, 60000))
+        assertEquals(35000L, FadeClock.remaining(59999, 60000, 60000, 70))
     }
 
     @Test fun warmthUsesOnlyMatchingLivePaths() {

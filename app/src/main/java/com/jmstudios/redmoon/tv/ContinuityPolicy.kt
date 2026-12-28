@@ -39,8 +39,11 @@ fun startupCatchUp(firstOrWake: Boolean, nativeNeedsStart: Boolean, brightnessEn
 
 /** A deadline is timing information only. Never persist or replay a native setter. */
 internal object FadeClock {
-    fun remaining(now: Long, end: Long, requested: Long): Long =
-        (end - now).takeIf { it in 1..requested } ?: requested
+    fun remaining(now: Long, end: Long, requested: Long, distance: Int = 0): Long {
+        val remaining = (end - now).takeIf { it in 1..requested } ?: return requested
+        // A different bank can be far from target even in the last second.
+        return maxOf(remaining, minOf(requested, 500L * distance))
+    }
 
     fun warmth(saved: String?, key: String, now: Long, duration: Long, target: WarmthState): Pair<WarmthState, Long>? {
         val parts = saved?.split('|') ?: return null

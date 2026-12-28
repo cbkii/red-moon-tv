@@ -8,6 +8,8 @@ import android.os.*
 import android.provider.Settings
 import android.hardware.display.DisplayManager
 import android.view.Display
+import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.util.Log
 import com.jmstudios.redmoon.*
 import java.time.*
@@ -134,27 +136,39 @@ class TvDisplayService : Service() {
         override fun onDisplayChanged(id: Int) {
             if (id != Display.DEFAULT_DISPLAY) return
             powerChanged()
-            main.removeCallbacks(contextCheck)
-            main.postDelayed(contextCheck, 750)
+            checkAfterSwitch()
         }
     }
-    // The vendor can change bank without a display event. Reuse an already
-    // claimed worker only. Recent readbacks (including fade steps) count.
-    private val contextCheck = object : Runnable {
-        override fun run() {
-            if (destroyed) return
-            if (screenOn && !preview && controller.hasClaim() && queue.count == 0 &&
-                brightnessState == DisplayRunState.ACTIVE &&
-                SystemClock.elapsedRealtime() - (NativeSnapshot.value?.elapsed ?: 0L) >= 500L) {
-                submit("monitor") { if (controller.hasClaim() && screenOn) controller.observe() }
-            }
-            main.postDelayed(this, 6000)
+    // A hardware video preset may change without an Android display event.
+    // Observe playback edges without inspecting player identities or media.
+    private val playback = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
+            checkAfterSwitch()
+        }
+    }
+    private var listening = false
+    private var lastSwitchCheck = -6000L
+    private fun checkAfterSwitch() {
+        if (!destroyed && screenOn && controller.hasClaim() && !checkingSwitch) {
+            val wait = maxOf(1000L, lastSwitchCheck + 6000 - SystemClock.elapsedRealtime())
+            checkingSwitch = true
+            main.postDelayed(contextCheck, wait)
+        }
+    }
+    private var checkingSwitch = false
+    private val contextCheck = Runnable {
+        checkingSwitch = false
+        if (!destroyed && screenOn && !preview && controller.hasClaim() && queue.count == 0 &&
+            brightnessState == DisplayRunState.ACTIVE &&
+            SystemClock.elapsedRealtime() - (NativeSnapshot.value?.elapsed ?: 0L) >= 500L) {
+            lastSwitchCheck = SystemClock.elapsedRealtime()
+            submit("monitor") { if (controller.hasClaim() && screenOn) controller.observe() }
         }
     }
     private val health = object : Runnable {
         override fun run() {
             if (destroyed) return
-            if (!prefs.identityReady) prefs.prepareIdentity { if (!destroyed) reconcile(false, startupCatchUp(catchUp, needsNativeStart, prefs.backlightEnabled)) }
+            if ((prefs.backlightEnabled || automation.pending()) && !prefs.identityReady) prefs.prepareIdentity { if (!destroyed) reconcile(false, startupCatchUp(catchUp, needsNativeStart, prefs.backlightEnabled)) }
             healthAt = SystemClock.elapsedRealtime()
             powerChanged()
             if (automation.nextExpiry()?.let { it <= System.currentTimeMillis() } == true) reconcile(false)
@@ -212,15 +226,18 @@ class TvDisplayService : Service() {
         })
         getSystemService(DisplayManager::class.java).registerDisplayListener(displays, main)
         main.postDelayed(health, 60000)
-        main.postDelayed(contextCheck, 6000)
         TvContinuity.arm(this)
-        prefs.prepareIdentity { if (!destroyed) reconcile(false, startupCatchUp(catchUp, needsNativeStart, prefs.backlightEnabled)) }
+        if (prefs.backlightEnabled || automation.pending() || overridePhase != null)
+            prefs.prepareIdentity { if (!destroyed) reconcile(false, startupCatchUp(catchUp, needsNativeStart, prefs.backlightEnabled)) }
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val reason = intent?.getStringExtra("reason") ?: if (intent == null) "sticky_restart" else "command"
         startReason = reason
         if (firstStart) { firstStart = false; StartupEvents.record(this, "start", reason) }
-        executeCommand(intent?.getStringExtra("command") ?: "ensure_running", intent)
+        val command = intent?.getStringExtra("command") ?: "ensure_running"
+        if (command !in setOf("ensure_running", "warmth", "warmth_off") && !prefs.identityReady)
+            prefs.prepareIdentity()
+        executeCommand(command, intent)
         TvLayers.refresh(this)
         TvContinuity.arm(this)
         main.post { stopIfIdle(); TvContinuity.arm(this) }
@@ -771,9 +788,18 @@ class TvDisplayService : Service() {
         val state = policy.at(now, ZoneId.systemDefault())
         if (overrideUntil?.let { now >= it } == true) clearOverride()
         scheduleNext(state.next.instant)
-        updateWarmth(policy, now, (bootstrap && catchUp) || overlay == null)
+        updateWarmth(policy, now, (bootstrap && catchUp) || warmthTarget == null)
         catchUp = false
         TvContinuity.arm(this)
+        val watch = prefs.backlightEnabled || automation.temporary("brightness")?.optString("kind") == "value"
+        if (watch != listening) {
+            val audio = getSystemService(AudioManager::class.java)
+            try {
+                if (watch) audio.registerAudioPlaybackCallback(playback, main)
+                else audio.unregisterAudioPlaybackCallback(playback)
+                listening = watch
+            } catch (_: RuntimeException) { Log.w("RedMoonTV", "Playback hint unavailable") }
+        }
         if (!screenOn) { brightnessState = DisplayRunState.STANDBY; return }
         if (preview) return
         val temporary = automation.temporary("brightness")
@@ -838,7 +864,7 @@ class TvDisplayService : Service() {
             val key = "$boundaryKey:${setting.level}:$requested:${temporary?.optString("request_id")}"
             val stamp = System.currentTimeMillis()
             val end = if (prefs.store.getString("fade-key", null) == key) prefs.store.getLong("fade-end", 0) else 0
-            val duration = FadeClock.remaining(stamp, end, requested)
+            val duration = FadeClock.remaining(stamp, end, requested, kotlin.math.abs(current - setting.level))
             if (current != setting.level && duration > 0 && end != stamp + duration)
                 prefs.store.edit().putString("fade-key", key).putLong("fade-end", stamp + duration).apply()
             val fade = BrightnessFade(policy, setting, current, duration, prefs.strictTransitions, policy.band(baseSetting))
@@ -924,7 +950,7 @@ class TvDisplayService : Service() {
         warmthTask?.let { main.removeCallbacks(it) }; warmthTask = null; warmthTarget = target
         val duration = (warmthFadeOverride ?: warmOverride?.optInt("fade", prefs.warmthFade) ?: prefs.warmthFade) * 1000L
         val key = "${nextBoundaryAt}:$colour:$strength:$duration:${warmOverride?.optString("request_id")}"
-        val resume = if (immediate && screenOn && prefs.warmthEnabled)
+        val resume = if (immediate && screenOn && (prefs.warmthEnabled || warmOverride != null))
             FadeClock.warmth(prefs.store.getString("warmth-path", null), key, now.toEpochMilli(), duration, target) else null
         if (resume == null && overlay == null && strength == 0) { warmthState = DisplayRunState.DISABLED; prefs.warmthStatus = "Warmth off"; finishWarmth("applied", "Warmth off"); return }
         if (overlay == null) overlay = TvWarmthOverlay(this)
@@ -1018,8 +1044,9 @@ class TvDisplayService : Service() {
         active = false; liveSession = null; instance = null
         destroyed = true; cancelTransition(); cancelRetry()
         idleTask?.cancel(false)
-        main.removeCallbacksAndMessages(null); clearWarmth(); TvLayers.remove(this); unregisterReceiver(screens)
+        main.removeCallbacksAndMessages(null); clearWarmth(); TvLayers.remove(); unregisterReceiver(screens)
         getSystemService(DisplayManager::class.java).unregisterDisplayListener(displays)
+        if (listening) getSystemService(AudioManager::class.java).unregisterAudioPlaybackCallback(playback)
         StartupEvents.record(this, "destroy", session)
         // Let a bounded in-flight call settle before releasing its worker and lease.
         closeControllerExecutor(worker) { controller.close() }

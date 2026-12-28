@@ -43,7 +43,6 @@ class TvWarmthOverlay(owner: Context) {
 internal object TvLayers {
     private var window: FilterView? = null
     private var strength = 0
-    private val remote = Build.FINGERPRINT == WarmthWindowPolicy.FIRMWARE
     var paused = false
         private set
     fun pause(context: Context, value: Boolean) {
@@ -51,11 +50,10 @@ internal object TvLayers {
         if (value && GainOutput.selected) GainOutput.stop(context)
         refresh(context)
     }
-    val attached get() = if (remote) FilterClient.colour != 0 else window?.isAttachedToWindow == true
-    val alpha get() = (if (remote) FilterClient.colour else window?.argb ?: 0) ushr 24
+    val attached get() = window?.isAttachedToWindow == true
+    val alpha get() = (window?.argb ?: 0) ushr 24
     fun warmth(context: Context, value: Int) { strength = value; refresh(context) }
-    fun remove(context: Context) {
-        if (remote) FilterClient.close(context)
+    fun remove() {
         window?.detachWindow()
         window = null
     }
@@ -65,16 +63,20 @@ internal object TvLayers {
         val argb = TvFilterMath.argb(options.kelvin, tint, options.dim, options.darkroom && !GainOutput.suppressTint)
         if (paused || !android.provider.Settings.canDrawOverlays(context) ||
             !context.getSystemService(android.os.PowerManager::class.java).isInteractive ||
-            (argb == 0 && !GainOutput.selected)) {
-            remove(context)
-            return
-        }
-        if (remote) {
-            FilterClient.render(context, argb, applied)
+            argb == 0) {
+            remove()
+            applied?.invoke()
             return
         }
         val view = window ?: FilterView(context.applicationContext).also { window = it }
-        try { view.display(argb) }
+        try {
+            view.display(argb)
+            // Wait for the next traversal of the independent dim layer. A
+            // superseded request cannot authorise a setter on the serial worker.
+            if (applied != null) view.postOnAnimation { view.post {
+                if (window === view && view.argb == argb && view.isAttachedToWindow) applied()
+            } }
+        }
         catch (failure: RuntimeException) {
             view.detachWindow()
             window = null
@@ -83,7 +85,7 @@ internal object TvLayers {
     }
 }
 
-internal class FilterView(context: Context) : View(context) {
+private class FilterView(context: Context) : View(context) {
     private val windows = context.getSystemService(WindowManager::class.java)
     private var addedAt: Long? = null
     private val params = WindowManager.LayoutParams(
