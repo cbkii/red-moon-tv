@@ -77,7 +77,7 @@
     <string translatable="false" name="tv_message_038">Save schedule</string>
     <string translatable="false" name="tv_message_039">Invalid schedule</string>
     <string translatable="false" name="tv_message_040">Cancel changes</string>
-    <string translatable="false" name="tv_message_041">Day ≥ Dusk ≥ Dim. Incoming phase limits apply immediately; fades stay within that phase\'s band. Times use %1$s.</string>
+    <string translatable="false" name="tv_message_041">Day ≥ Dusk ≥ Dim. Strict fades enforce the Day ceiling and Dusk/Dim floors immediately. Other limits apply at the end. Times use %1$s.</string>
     <string translatable="false" name="tv_message_042">Open Android Settings → Apps → Special app access → Display over other apps → Red Moon TV.</string>
     <string translatable="false" name="tv_message_043">%1$d%% warmth</string>
     <string translatable="false" name="tv_message_044">%1$s warmth</string>
@@ -120,7 +120,7 @@
     <string translatable="false" name="tv_message_081">888 seconds</string>
     <string translatable="false" name="tv_message_082">Custom</string>
     <string translatable="false" name="tv_smooth_fades">Smooth phase fades</string>
-    <string translatable="false" name="tv_smooth_explanation">Smooth fades start at the actual brightness. During the transition, brightness may cross the incoming phase range between that reading and its target. The target still obeys its caps. Keep this off to enforce the incoming range immediately.</string>
+    <string translatable="false" name="tv_smooth_explanation">Smooth fades start at the actual brightness. During the transition, brightness may cross the incoming phase range between that reading and its target. The target still obeys its caps. Keep this off for an immediate Day ceiling and Dusk/Dim floors.</string>
     <string translatable="false" name="tv_smooth_accept">Use smooth fades</string>
     <string translatable="false" name="tv_transition_pause">Pause brightness scheduling before changing transition mode.</string>
     <string translatable="false" name="tv_smooth_limits">Day ≥ Dusk ≥ Dim. Smooth fades move from actual brightness to the capped target without overshoot; incoming phase ranges apply at the end. Times use %1$s.</string>

@@ -42,10 +42,15 @@ class BrightnessPolicy(val settings: List<PhaseSetting>) {
     }
 }
 
-/** Quantised, strict incoming-band fade. Native calls are never animation-frame driven. */
+/** Strict fades enforce the user cap/floor immediately, allowing gradual entry from the opposite side. Native calls are never animation-frame driven. */
 class BrightnessFade(policy: BrightnessPolicy, val setting: PhaseSetting, current: Int, requestedDurationMillis: Long, strictBand: Boolean = true, band: IntRange = policy.band(setting)) {
-    private val start = if (strictBand) current.coerceIn(band) else current
-    private val allowed = if (strictBand) band else minOf(current, setting.level)..maxOf(current, setting.level)
+    private val start = when {
+        !strictBand -> current
+        requestedDurationMillis == 0L -> current.coerceIn(band)
+        setting.phase == Phase.DAY -> minOf(current, band.last)
+        else -> maxOf(current, band.first)
+    }
+    private val allowed = minOf(start, setting.level)..maxOf(start, setting.level)
     init { require(current in 0..100 && requestedDurationMillis in 0..888000) }
     val durationMillis = if (start == setting.level) 0L else requestedDurationMillis
     /** Next changed integer, capped at two writes/second; no duplicate 500 ms polling. */

@@ -36,3 +36,30 @@ class NativeAccessRequired(message: String, cause: Throwable? = null) : IllegalS
 /** Catch-up is a lifecycle event, independent of whether a warmth window exists. */
 fun startupCatchUp(firstOrWake: Boolean, nativeNeedsStart: Boolean, brightnessEnabled: Boolean): Boolean =
     firstOrWake || (nativeNeedsStart && brightnessEnabled)
+
+/** A deadline is timing information only. Never persist or replay a native setter. */
+internal object FadeClock {
+    fun remaining(now: Long, end: Long, requested: Long): Long =
+        (end - now).takeIf { it in 1..requested } ?: requested
+
+    fun warmth(saved: String?, key: String, now: Long, duration: Long, target: WarmthState): Pair<WarmthState, Long>? {
+        val parts = saved?.split('|') ?: return null
+        if (parts.size != 4 || parts[0] != key) return null
+        val elapsed = now - (parts[1].toLongOrNull() ?: return null)
+        if (elapsed !in 0 until duration) return null
+        val colour = parts[2].toIntOrNull()?.takeIf { it in 0..100 } ?: return null
+        val strength = parts[3].toIntOrNull()?.takeIf { it in 0..100 } ?: return null
+        val fade = WarmthTransition(WarmthState(colour, strength), target, duration)
+        return fade.valueAt(elapsed) to (duration - elapsed)
+    }
+}
+
+/** A second external adjustment in one minute yields to the other writer. */
+internal class EnforcementGuard {
+    private var last: Long? = null
+    fun allow(now: Long): Boolean {
+        if (last?.let { now - it in 0 until 60000L } == true) return false
+        last = now
+        return true
+    }
+}

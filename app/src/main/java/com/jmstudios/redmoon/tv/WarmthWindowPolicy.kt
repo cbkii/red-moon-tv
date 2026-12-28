@@ -11,3 +11,7 @@ internal object WarmthWindowPolicy {
     fun repair(active: Boolean, attached: Boolean, addedAt: Long?, now: Long) =
         active && !attached && (addedAt == null || now - addedAt >= 2000L)
 }
+
+/** A pending undo is uncertain. Never add tint on top of a possibly live gain. */
+internal fun suppressSoftwareTint(handingOff: Boolean, recovery: Boolean, blue: Int) =
+    handingOff || recovery || blue != 0

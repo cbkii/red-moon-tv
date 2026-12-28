@@ -16,7 +16,7 @@ class TransitionSessionTest {
         var cancelled = false; var time = 0L; val writes = mutableListOf<Int>()
         val session = TransitionSession(BrightnessFade(p, p.settings[1], 90, 1000), 90, { time }, { cancelled }, { writes.add(it) })
         session.tick(); cancelled = true; time = 1000
-        assertFalse(session.tick()); assertEquals(listOf(80), writes)
+        assertFalse(session.tick()); assertTrue(writes.isEmpty())
     }
     @Test fun uncertainFailedWriteNeverAutomaticallyRetriesOrClaimsSuccess() {
         var calls = 0
@@ -27,16 +27,16 @@ class TransitionSessionTest {
     }
     @Test fun cancellation_during_setter_preserves_late_confirmation_but_stops_future_steps() {
         var cancelled = false
-        var time = 0L
+        var time = 500L
         val writes = mutableListOf<Int>()
         val transition = TransitionSession(BrightnessFade(p, p.settings[2], 40, 1000), 40, { time }, { cancelled }) {
             writes.add(it); cancelled = true
         }
         transition.tick()
-        assertEquals(20, transition.lastApplied)
+        assertEquals(23, transition.lastApplied)
         time = 1000
         assertFalse(transition.tick())
-        assertEquals(listOf(20), writes)
+        assertEquals(listOf(23), writes)
     }
 
     @Test fun replacementGenerationStopsOldTransition() {
