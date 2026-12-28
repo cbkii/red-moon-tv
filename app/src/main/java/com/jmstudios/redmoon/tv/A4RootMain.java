@@ -11,7 +11,7 @@ import java.util.concurrent.*;
 /** One optional 32-bit worker, using the installed APK directly. EOF releases control. */
 public final class A4RootMain {
     public static void main(String[] args) throws Exception {
-        if (args.length != 2 || Process.myUid() != 0 || Process.is64Bit()) return;
+        if ((args.length != 2 && args.length != 3) || Process.myUid() != 0 || Process.is64Bit()) return;
         final String token = args[0], worker = UUID.randomUUID().toString();
         final ScheduledThreadPoolExecutor watchdog = new ScheduledThreadPoolExecutor(1, r -> {
             Thread t = new Thread(r, "a4-root-deadline"); t.setDaemon(true); return t;
@@ -20,6 +20,7 @@ public final class A4RootMain {
         A4NativeBridge bridge = null;
         String firstFailure = null;
         LocalServerSocket lease = null;
+        A4ProcessPriority priority = null;
         DataInputStream input = new DataInputStream(System.in);
         DataOutputStream output = new DataOutputStream(System.out);
         int previousSequence = 0;
@@ -39,8 +40,14 @@ public final class A4RootMain {
                 reply.uid = Process.myUid(); reply.pid = Process.myPid();
                 try {
                     if (request.operation == RootProtocol.CLAIM) {
-                        if (lease == null) lease = new LocalServerSocket("com.cbkii.redmoontv.panel-controller.v2");
+                        if (lease == null) {
+                            lease = new LocalServerSocket("com.cbkii.redmoontv.panel-controller.v2");
+                            if (args.length == 3 && WarmthWindowPolicy.FIRMWARE.equals(android.os.Build.FINGERPRINT))
+                                priority = A4ProcessPriority.open(args[2],
+                                    com.jmstudios.redmoon.BuildConfig.APPLICATION_ID, System.getenv("CLASSPATH"));
+                        }
                     } else if (request.operation == RootProtocol.RELEASE) {
+                        if (priority != null) { priority.close(); priority = null; }
                         if (lease != null) lease.close(); lease = null;
                     } else if (request.operation != RootProtocol.HELLO) {
                         if (firstFailure != null) throw new IllegalStateException(firstFailure);
@@ -61,6 +68,9 @@ public final class A4RootMain {
                         reply.level = bridge.read();
                         try { reply.context = "root:" + bridge.context(); }
                         catch (Exception missing) { reply.diagnostics = "context unavailable: " + describe(missing) + "; "; }
+                        if (priority != null && request.operation == RootProtocol.READ &&
+                                reply.level >= 0 && reply.level <= 100 && !reply.context.isEmpty())
+                            priority.onRead();
                     }
                     reply.diagnostics += bridge == null ? "root-pipe-v1; JNI not initialised" : bridge.diagnostics();
                 } catch (Throwable failure) {
@@ -71,6 +81,7 @@ public final class A4RootMain {
                 RootProtocol.writeReply(output, reply); output.flush(); deadline.cancel(false);
             }
         } finally {
+            if (priority != null) priority.close();
             try { if (lease != null) lease.close(); }
             finally {
                 watchdog.shutdownNow();

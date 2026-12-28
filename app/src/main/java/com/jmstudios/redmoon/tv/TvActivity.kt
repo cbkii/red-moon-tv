@@ -412,6 +412,21 @@ class TvActivity : Activity() {
             prefs.store.edit().putBoolean("enforce-schedule", enabled).apply(); render()
         }
         text(getString(R.string.tv_continuity_explanation), 14, muted)
+        if (prefs.rootBackend && android.os.Build.FINGERPRINT == WarmthWindowPolicy.FIRMWARE) {
+            toggle(getString(R.string.tv_priority_trial), prefs.store.getBoolean("a4-priority-trial", false),
+                "settings-priority", !prefs.backlightEnabled && !GainOutput.exclusive) { enabled ->
+                fun save() {
+                    prefs.store.edit().putBoolean("a4-priority-trial", enabled).apply()
+                    command("read_restart")
+                    render()
+                }
+                if (!enabled) save()
+                else AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                    .setTitle(getString(R.string.tv_priority_trial)).setMessage(getString(R.string.tv_priority_explain))
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(android.R.string.ok) { _, _ -> save() }.show()
+            }
+        }
         text(getString(R.string.tv_message_062, BuildConfig.VERSION_NAME, BuildConfig.BUILD_ID, BuildConfig.SOURCE_SHA.take(12)), 15, muted)
     }
     private fun confirmProbe() {
